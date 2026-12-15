@@ -18,6 +18,8 @@ Every release, with its installers, is on the
 - `teskad` now has a real command-line parser: `--help`, `--version`, and a clear error (exit code 2) on an unknown argument.
 - `teskad workspaces`, `teskad panes`, `teskad send <pane> <text…>` and `teskad board [--column …]` query and drive the running app from a terminal, with `--json` for scripts and a clear error when Teskad is not running.
 - `teskad doctor` checks the installation (agent CLIs, each workspace's `.mcp.json`, the app's endpoint, the data folder, the version) and says what to fix, with `--json` and a non-zero exit on failure; `teskad completions <bash|zsh|fish>` and `teskad completions --man` write the shell completion and the man page, which the Linux packages install.
+- `teskad <folder>` and `teskad .` open a folder as a workspace, creating it if needed. If Teskad is already running, its window switches to the workspace and the command returns. `--name` and `--no-orchestrator` work as in `teskad-node workspace add`.
+- `teskad worktrees` lists a workspace's worktrees (merged, not merged, orphans, with sizes) and `teskad worktrees clean` removes the ones that are safe to remove; Orchestration shows a reminder with a link to the cleanup, and the orchestrator gets `worktree_list` and `worktree_cleanup`, which only ever remove merged, clean, unlocked worktrees with no pane open.
 
 ## [2.6.0] - 2026-11-27
 
