@@ -83,6 +83,44 @@ system with nix-ld.
 Nodes (the experiment that runs workspaces on another Linux machine) are not available from
 the flake yet: the package does not carry the `teskad-node` binaries a node is set up with.
 
+## Checking the installation
+
+`teskad doctor` checks the installation and tells you what to fix. It does not open a window,
+and it works with the app running or not:
+
+```bash
+teskad doctor
+teskad doctor --json    # the same lines, for a script
+```
+
+Each line is `ok`, `warn` or `fail`, with a sentence that says what to do. It looks at:
+
+- **Agents.** Claude Code and Codex in your `PATH`, with their versions. One missing is a
+  warning; both missing is a failure.
+- **Project configs.** The `.mcp.json` of every workspace Teskad knows: it must start this
+  `teskad` with `--mcp`, and the path in it must still exist. A moved or uninstalled binary is
+  the usual cause of agents that lost Teskad's tools.
+- **The app.** Whether it answers on the port its endpoint file names. No file just means the
+  app is not running; a file nobody answers on is left over from a crash.
+- **Your data.** The data folder and `state.json` can be read.
+- **Version.** The installed version. Doctor makes no network request, so it shows a newer
+  version only when the app has already found one.
+
+The exit code is 1 when at least one line is `fail`, 0 otherwise.
+
+## Man page and shell completion (Linux)
+
+The `.deb`, the `.rpm` and the Nix package install a `teskad(1)` man page and completion for
+bash, zsh and fish, at the usual places. The AppImage does not install files outside itself:
+generate them from the binary instead.
+
+```bash
+teskad completions bash > ~/.local/share/bash-completion/completions/teskad
+teskad completions zsh  > ~/.zfunc/_teskad    # ~/.zfunc must be in your fpath
+teskad completions fish > ~/.config/fish/completions/teskad.fish
+teskad completions --man > teskad.1 && man ./teskad.1
+```
+
 ## Getting started
 
 0. **Your agents.** When Teskad finds neither Claude Code nor Codex on this machine, it

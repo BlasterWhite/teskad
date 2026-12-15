@@ -6,6 +6,7 @@
   pkg-config,
   cmake,
   patchelf,
+  installShellFiles,
   wrapGAppsHook3,
   glib-networking,
   gst_all_1,
@@ -53,6 +54,7 @@ rustPlatform.buildRustPackage {
     cmake
     rustPlatform.bindgenHook # whisper.cpp's bindings, generated with libclang
     patchelf
+    installShellFiles
     wrapGAppsHook3
   ];
 
@@ -88,6 +90,14 @@ rustPlatform.buildRustPackage {
     done
     install -Dm644 crates/hangar-app/packaging/icons/linux/teskad.svg \
       $out/share/icons/hicolor/scalable/apps/teskad.svg
+    # The man page and the completions come from the binary just built, as the
+    # other Linux packages' do (packaging/linux/shell-files.sh).
+    $out/bin/teskad completions --man > teskad.1
+    installManPage teskad.1
+    installShellCompletion --cmd teskad \
+      --bash <($out/bin/teskad completions bash) \
+      --zsh <($out/bin/teskad completions zsh) \
+      --fish <($out/bin/teskad completions fish)
   '';
 
   # Only the helper is a GTK program; the app is not wrapped (flake.nix says why).
