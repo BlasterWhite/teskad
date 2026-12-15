@@ -15,6 +15,9 @@ Every release, with its installers, is on the
 
 ### Added
 - At each start, on Linux, the app writes to stderr and to `teskad.log` the surface format and alpha mode its renderer draws the window with, next to what the GPU offers (lines starting `[surface]`). It is the information needed to see why the window's opacity does not vary smoothly on a given machine.
+- `teskad` now has a real command-line parser: `--help`, `--version`, and a clear error (exit code 2) on an unknown argument.
+- `teskad workspaces`, `teskad panes`, `teskad send <pane> <text…>` and `teskad board [--column …]` query and drive the running app from a terminal, with `--json` for scripts and a clear error when Teskad is not running.
+- `teskad doctor` checks the installation (agent CLIs, each workspace's `.mcp.json`, the app's endpoint, the data folder, the version) and says what to fix, with `--json` and a non-zero exit on failure; `teskad completions <bash|zsh|fish>` and `teskad completions --man` write the shell completion and the man page, which the Linux packages install.
 
 ## [2.6.0] - 2026-11-27
 
