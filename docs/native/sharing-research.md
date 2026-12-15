@@ -2,7 +2,7 @@
 
 Status: research only, nothing implemented. Written against the code at `main` (December 2026).
 
-Today nothing is shared. The board is `<project>/.teskad/board.json`, kept out of `git status` by an entry in `.git/info/exclude` (`git::exclude_locally`, called from `board.rs` `keep_out_of_git`) and by `.gitignore`. Memory is one `memory.json` in the app data directory. A second machine, or a second person, starts empty. That is why 37 tasks had to be re-imported by hand from a JSON export.
+Today nothing is shared. The board is `<project>/.teskad/board.json`, kept out of `git status` by an entry in the repository's `.git/info/exclude` (`git::exclude_locally`, called from `board.rs` `keep_out_of_git`). The repo's own `.gitignore` lists only the legacy `.hangar/`; the line 66 the ticket cites no longer exists. Memory is one `memory.json` in the app data directory. A second machine, or a second person, starts empty. That is why 37 tasks had to be re-imported by hand from a JSON export.
 
 The fork is free and local, and the cloud account was removed. Any option that needs a Teskad server is excluded and is not evaluated below.
 
