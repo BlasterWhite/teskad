@@ -79,6 +79,7 @@ mod testdir;
 #[cfg(feature = "desktop")]
 pub mod voice;
 pub mod workspace_file;
+pub mod worktree_sweep;
 
 pub use host::{Event, Host};
 pub use paths::Paths;

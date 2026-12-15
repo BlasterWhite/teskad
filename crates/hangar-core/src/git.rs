@@ -235,7 +235,7 @@ fn diagnostic(stderr: &[u8]) -> String {
 /// on Windows, a junction or symbolic link → its target). git and the panes do
 /// not always spell a folder the same way, and a literal comparison would
 /// refuse a sweep or miss a held worktree.
-fn compare_key(path: &str) -> String {
+pub(crate) fn compare_key(path: &str) -> String {
     let resolved = resolve_path(path);
     #[cfg(windows)]
     let key = resolved
@@ -626,9 +626,20 @@ pub struct MergedWorktree {
 }
 
 impl MergedWorktree {
+    /// The one rule for « nothing to lose »: `worktree_sweep::safe_to_clean`.
     fn is_preselected(&self) -> bool {
-        self.locked.is_none() && self.dirty == Some(0) && !self.no_own_commit && !self.held
+        crate::worktree_sweep::safe_to_clean(self)
     }
+}
+
+/// Whether a pane runs in `worktree` or in a folder under it. `held` are the
+/// folders the panes run in, as the caller spells them.
+pub(crate) fn is_held(held: &[String], worktree: &str) -> bool {
+    let here = compare_key(worktree);
+    held.iter().any(|folder| {
+        let folder = compare_key(folder);
+        folder == here || folder.starts_with(&format!("{here}/"))
+    })
 }
 
 /// The branch names `git branch --merged` lists as checked out in another
@@ -677,16 +688,14 @@ fn merged_candidates(
                 locked: worktree.locked.clone(),
                 dirty: None,
                 no_own_commit: main_head.is_some() && worktree.head.as_deref() == main_head,
-                held: held
-                    .iter()
-                    .any(|folder| compare_key(folder) == compare_key(&worktree.path)),
+                held: is_held(held, &worktree.path),
                 preselected: false,
             })
         })
         .collect()
 }
 
-fn dirty_files(worktree: &str) -> Option<u32> {
+pub(crate) fn dirty_files(worktree: &str) -> Option<u32> {
     run_git(
         Path::new(worktree),
         &["status", "--porcelain", "--untracked-files=all"],
@@ -712,6 +721,21 @@ fn merged_worktrees(dir: &Path, held: &[String]) -> Result<Vec<MergedWorktree>, 
         entry.preselected = entry.is_preselected();
     }
     Ok(found)
+}
+
+/// `list_worktrees` for the callers outside this file.
+pub(crate) fn worktrees_of(dir: &Path) -> Result<Vec<Worktree>, String> {
+    Ok(list_worktrees(dir)?)
+}
+
+/// `merged_worktrees` for the callers outside this file.
+pub(crate) fn merged_of(dir: &Path, held: &[String]) -> Result<Vec<MergedWorktree>, String> {
+    Ok(merged_worktrees(dir, held)?)
+}
+
+/// `git <args>` in `dir`, its stdout or git's own words.
+pub(crate) fn git_text(dir: &Path, args: &[&str]) -> Result<String, String> {
+    Ok(run_git(dir, args)?)
 }
 
 pub async fn git_worktrees_merged(
@@ -1198,7 +1222,7 @@ pub(crate) fn sweep_leftovers(
 /// `pre_remove` is the workspace's command, run in the worktree first. A
 /// failure or a timeout keeps the worktree. The caller leaves it out when the
 /// person chose to remove anyway.
-fn remove_worktree(
+pub(crate) fn remove_worktree(
     path: &str,
     worktree_path: &str,
     force: bool,

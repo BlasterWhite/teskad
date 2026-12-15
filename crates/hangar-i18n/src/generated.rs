@@ -3006,6 +3006,14 @@ pub enum Key {
     OrchWorkerAgentUnable,
     /// `orch.workerModel`
     OrchWorkerModel,
+    /// `orch.worktreesClean`
+    OrchWorktreesClean,
+    /// `orch.worktreesCleanHint`
+    OrchWorktreesCleanHint,
+    /// `orch.worktreesReminder`
+    OrchWorktreesReminder,
+    /// `orch.worktreesReminderUnsized`
+    OrchWorktreesReminderUnsized,
     /// `palette.anywhere`
     PaletteAnywhere,
     /// `palette.close`
@@ -6210,6 +6218,10 @@ impl Key {
         Key::OrchWorkerAgentSettings,
         Key::OrchWorkerAgentUnable,
         Key::OrchWorkerModel,
+        Key::OrchWorktreesClean,
+        Key::OrchWorktreesCleanHint,
+        Key::OrchWorktreesReminder,
+        Key::OrchWorktreesReminderUnsized,
         Key::PaletteAnywhere,
         Key::PaletteClose,
         Key::PaletteEmpty,
@@ -8560,6 +8572,10 @@ pub(crate) static MESSAGES: [Message; KEY_COUNT] = [
     Message { id: "orch.workerAgentSettings", en: Text::plain("As in the settings: {agent}"), fr: Text::plain("Comme dans les réglages\u{202f}: {agent}") },
     Message { id: "orch.workerAgentUnable", en: Text::plain("{app} cannot hand {agent} a worker's role: it could not brief it, message it or give it {app}'s tools."), fr: Text::plain("{app} ne peut pas confier un rôle de worker à {agent}\u{202f}: il ne pourrait ni lui transmettre son brief, ni lui écrire, ni lui donner les outils {app}.") },
     Message { id: "orch.workerModel", en: Text::plain("Workers"), fr: Text::plain("Workers") },
+    Message { id: "orch.worktreesClean", en: Text::plain("Clean up…"), fr: Text::plain("Nettoyer…") },
+    Message { id: "orch.worktreesCleanHint", en: Text::plain("Opens the worktree cleanup, where you choose what goes. Nothing is removed until you confirm."), fr: Text::plain("Ouvre le nettoyage des worktrees, où tu choisis ce qui part. Rien n'est supprimé avant ta confirmation.") },
+    Message { id: "orch.worktreesReminder", en: Text::plural("{n} finished worktree, {size}", "{n} finished worktrees, {size}"), fr: Text::plural("{n} worktree fini, {size}", "{n} worktrees finis, {size}") },
+    Message { id: "orch.worktreesReminderUnsized", en: Text::plural("{n} finished worktree", "{n} finished worktrees"), fr: Text::plural("{n} worktree fini", "{n} worktrees finis") },
     Message { id: "palette.anywhere", en: Text::plain("{keys} opens it from anywhere"), fr: Text::plain("{keys} l'ouvre de partout") },
     Message { id: "palette.close", en: Text::plain("close"), fr: Text::plain("fermer") },
     Message { id: "palette.empty", en: Text::plain("Nothing matches “{query}”."), fr: Text::plain("Rien ne correspond à «\u{202f}{query}\u{202f}».") },

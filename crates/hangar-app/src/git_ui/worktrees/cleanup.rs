@@ -74,11 +74,13 @@ impl Cleanup {
         Cleanup::default()
     }
 
-    /// git answered: what is on offer, the likely ones ticked.
+    /// git answered: what is on offer, the likely ones ticked: those the one
+    /// shared rule calls safe (`worktree_sweep::safe_to_clean`), the same the
+    /// orchestrator's tools and `teskad worktrees clean` remove.
     pub fn listed(&mut self, items: Vec<MergedWorktree>) {
         self.selected = items
             .iter()
-            .filter(|item| item.preselected)
+            .filter(|item| hangar_core::worktree_sweep::safe_to_clean(item))
             .map(|item| item.path.clone())
             .collect();
         self.items = Some(items);

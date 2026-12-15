@@ -3,7 +3,7 @@
 [← Teskad](../../README.md) · [Guide](README.md)
 
 Besides opening the app, the `teskad` binary can ask a Teskad that is already running about its
-workspaces, panes and board, and type into a pane. Nothing opens a window. The commands match
+workspaces, panes, board and worktrees, and type into a pane. Nothing opens a window. The commands match
 `teskad-node`'s, so the two binaries read alike.
 
 ```bash
@@ -68,9 +68,46 @@ Without `--workspace`, the workspace is the one whose folder contains the curren
 deepest one when workspaces are nested). If there is none, the command says so and asks for
 `--workspace`.
 
+### `teskad worktrees [--workspace <name|id|folder>] [--json]`
+
+The git worktrees of a workspace, in three groups:
+
+- **Merged**: the branch is already on the main checkout. Each one says whether it is safe to
+  clean, or why it stays.
+- **Not merged**: commits the main checkout does not have. You see how many, the date of the
+  last one and the number of uncommitted files.
+- **Orphans**: git still lists them but their folder is gone.
+
+Every line carries the size on disk. Sizes are measured in the background, so the command may
+wait a few seconds for them. `--workspace` works as for `board`.
+
+A worktree is *safe to clean* when its branch is merged and has at least one commit of its own,
+it has no uncommitted file, it is not locked, and no pane of Teskad is open in it (or in a
+folder under it). Orphans are safe too. This one rule is shared by the *Clean up merged…*
+button of the Worktrees panel, the orchestrator's tools and the commands below.
+
+### `teskad worktrees clean [--yes] [--include-unmerged] [--workspace <name|id|folder>]`
+
+Removes the worktrees that are safe to clean, with their branch (deleted only if it is merged),
+and forgets the orphans. It lists them with their sizes and asks `[y/N]` first. `--yes` skips
+the question. Nothing else is removed: a worktree that changed since the list was read is left
+alone, and the command says why.
+
+`--include-unmerged` then goes through the worktrees that are not merged, one at a time. For
+each it prints the commits that would be lost (and the uncommitted files, if any) and waits for
+you to type `delete`. Anything else keeps it. A worktree with a pane open in it, or locked, is
+skipped. `--yes` never answers for you here. The command also refuses to run this part without
+a terminal to ask on, and in that case removes nothing at all.
+
+Nothing is cleaned on a schedule: the removals happen when you run this, when you use the
+panel, or when the workspace's orchestrator calls `worktree_cleanup`, which can remove only
+what is safe to clean. The Orchestration panel shows a line such as "3 finished worktrees,
+1.2 GB" with a *Clean up…* button when there is something to remove; it opens the panel's
+cleanup, where you tick what goes.
+
 ## Scripting with `--json`
 
-`workspaces`, `panes` and `board` take `--json` and print one JSON document on stdout. Keys are
+`workspaces`, `panes`, `board` and `worktrees` take `--json` and print one JSON document on stdout. Keys are
 only added, never renamed.
 
 ```json
@@ -93,5 +130,10 @@ only added, never renamed.
 "tasks": [...] }`; a task has the fields of the board's own API (`id`, `title`, `column`,
 `priority`, `assignee`, `labels`, `progress`, `blocked`…). `activity` is `null` when the app
 cannot tell.
+
+`worktrees --json` prints the app's own answer: `target`, then `merged`, `unmerged` and `orphans`
+lists whose entries have `id`, `path`, `branch`, `safe`, `reason`, `locked`, `dirty`, `held`,
+`ahead`, `commits`, `head`, `lastCommit`, `sizeBytes` and `sizePending`, and a `summary` with the
+number of cleanable worktrees and their size. `sizeBytes` is `null` while `sizePending` is true.
 
 Task deletion and closing a pane are not available from the command line.
