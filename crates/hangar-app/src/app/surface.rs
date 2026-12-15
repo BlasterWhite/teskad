@@ -8,11 +8,12 @@
 //! is made again here, from what the surface offers, by the same rule, and
 //! written to stderr and to the log file at each start.
 //!
-//! The rule takes the first format that is not sRGB and needs no device
+//! Upstream iced takes the first format that is not sRGB and needs no device
 //! feature, in the order the driver lists them. On Mesa's Vulkan on Wayland
 //! that is `Rgb10a2Unorm`: ten bits a colour and two of alpha, so a window
-//! that is 85% opaque is drawn 67% opaque, and one at 83% or more is not
-//! see-through at all. See [`alpha_levels`].
+//! that is 85% opaque was drawn 67% opaque, and one at 83% or more was not
+//! see-through at all. Teskad's copy of iced_wgpu (vendor/iced_wgpu) puts the
+//! 10-bit formats last; [`iced_choice`] is that rule.
 
 use iced::wgpu;
 use iced::{Task, window};
@@ -106,8 +107,9 @@ fn probe(window: &dyn window::Window) -> Vec<String> {
     lines
 }
 
-/// The format and alpha mode `iced_wgpu` 0.14 settles on, from what the surface
-/// offers: the first format that is not sRGB (iced is built with `web-colors`,
+/// The format and alpha mode Teskad's `iced_wgpu` (vendor/iced_wgpu, 0.14 with
+/// one change) settles on, from what the surface offers: the first format that
+/// is not sRGB and has 8 bits of alpha or more, else the first that is not sRGB (iced is built with `web-colors`,
 /// so it does not correct the gamma itself) and that needs no device feature,
 /// else the first one listed; `PostMultiplied`, else `PreMultiplied`, else
 /// `Auto`.
@@ -119,7 +121,8 @@ fn iced_choice(
         .iter()
         .copied()
         .filter(|format| format.required_features() == wgpu::Features::empty())
-        .find(|format| !format.is_srgb())
+        .filter(|format| !format.is_srgb())
+        .min_by_key(|format| alpha_levels(*format).is_some_and(|levels| levels < 256))
         .or_else(|| formats.first().copied())?;
     let mode = if alpha_modes.contains(&wgpu::CompositeAlphaMode::PostMultiplied) {
         wgpu::CompositeAlphaMode::PostMultiplied
@@ -152,8 +155,8 @@ mod tests {
     };
 
     /// What this project's Fedora GNOME Wayland machine (Mesa 26, Intel)
-    /// lists, in that order: the bug report of a window that is not see-through
-    /// down to 83% and then moves in steps.
+    /// lists, in that order: with upstream iced it gave a window that was not
+    /// see-through down to 83% and then moved in steps.
     const MESA_WAYLAND: [wgpu::TextureFormat; 6] = [
         Bgra8UnormSrgb,
         Rgba8UnormSrgb,
@@ -164,11 +167,17 @@ mod tests {
     ];
 
     #[test]
-    fn iced_takes_the_ten_bit_format_mesa_lists_before_the_eight_bit_one() {
+    fn the_eight_bit_format_is_taken_though_mesa_lists_the_ten_bit_one_first() {
         let (format, mode) = iced_choice(&MESA_WAYLAND, &[Opaque, PreMultiplied]).unwrap();
-        assert_eq!(format, Rgb10a2Unorm);
+        assert_eq!(format, Bgra8Unorm);
         assert_eq!(mode, PreMultiplied);
-        assert_eq!(alpha_levels(format), Some(4));
+        assert_eq!(alpha_levels(format), Some(256));
+    }
+
+    #[test]
+    fn the_ten_bit_format_is_still_the_last_resort() {
+        let (format, _) = iced_choice(&[Rgb10a2Unorm], &[Opaque]).unwrap();
+        assert_eq!(format, Rgb10a2Unorm);
     }
 
     #[test]

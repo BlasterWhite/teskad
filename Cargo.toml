@@ -10,6 +10,12 @@ resolver = "3"
 # checks and tests reach them (docs/native/kits-native.md, "Building a tab").
 members = ["crates/*", "examples/kits/*/tab", "crates/hangar-kit-host/tests/probe"]
 
+# iced_wgpu 0.14.0 with one change (vendor/iced_wgpu, window/compositor.rs): the
+# surface format is never the 10-bit one while an 8-bit one is offered, because
+# its 2 bits of alpha made the window's opacity move in steps (CHANGELOG, Fixed).
+[patch.crates-io]
+iced_wgpu = { path = "vendor/iced_wgpu" }
+
 [workspace.package]
 version = "2.6.0"
 authors = ["simnJS"]

@@ -10,6 +10,9 @@ Every release, with its installers, is on the
 
 ## [Unreleased]
 
+### Fixed
+- The window's opacity (Settings › Appearance) now varies smoothly from 50 to 100% on Linux. On Mesa's Vulkan under Wayland the renderer chose a surface format with 2 bits of alpha (four levels), so the window stayed solid down to about 83% and then moved in steps. The renderer, a patched copy of iced_wgpu 0.14 in `vendor/iced_wgpu`, now takes an 8-bit-alpha format when one is offered.
+
 ### Added
 - At each start, on Linux, the app writes to stderr and to `teskad.log` the surface format and alpha mode its renderer draws the window with, next to what the GPU offers (lines starting `[surface]`). It is the information needed to see why the window's opacity does not vary smoothly on a given machine.
 
