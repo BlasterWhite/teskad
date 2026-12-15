@@ -41,6 +41,10 @@ iced.workspace = true
 iced_runtime.workspace = true
 tokio.workspace = true
 dirs.workspace = true
+# The command line (cli.rs), its shell completions and man page.
+clap.workspace = true
+clap_complete.workspace = true
+clap_mangen.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 rfd.workspace = true

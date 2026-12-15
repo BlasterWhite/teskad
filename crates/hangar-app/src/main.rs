@@ -7,6 +7,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod cli;
 mod commands;
 mod ctx;
 mod message;
@@ -51,14 +52,31 @@ mod update_banner;
 mod voice;
 mod workspace_dialog;
 
-fn main() -> iced::Result {
-    // Same executable, two roles: `--mcp` turns it into a stdio MCP server
-    // for agent CLIs, checked first as the old main did. Shipping one binary
-    // means agent configs only ever need this path.
-    if std::env::args().any(|arg| arg == "--mcp") {
-        services::core::run_mcp();
-        return Ok(());
+fn main() -> std::process::ExitCode {
+    // The arguments are read once, before anything touches a folder or opens
+    // a window: `--help`, `--version` and a usage error end the process inside
+    // `cli::parse` (src/cli.rs).
+    match cli::parse() {
+        // Same executable, two roles: `--mcp` turns it into a stdio MCP server
+        // for agent CLIs. Shipping one binary means agent configs only ever need
+        // this path. Nothing runs before it (no dev guard, no migration) and
+        // nothing may reach stdout, which carries the protocol.
+        cli::Action::Mcp => {
+            services::core::run_mcp();
+            std::process::ExitCode::SUCCESS
+        }
+        cli::Action::Run(kind) => cli::run(kind),
+        cli::Action::OpenApp => match open_app() {
+            Ok(()) => std::process::ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{error}");
+                std::process::ExitCode::FAILURE
+            }
+        },
     }
+}
+
+fn open_app() -> iced::Result {
     if let Err(refusal) = dev_guard() {
         eprintln!("{refusal}");
         std::process::exit(2);

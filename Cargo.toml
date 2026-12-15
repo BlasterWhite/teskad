@@ -103,6 +103,14 @@ iced_runtime = "0.14"
 # The version hangar-core already builds: hangar-app's orchestration engine
 # reads plans with it.
 regex = "1"
+# The `teskad` command line (hangar-app/src/cli.rs). clap's derive over a lighter
+# parser (lexopt, pico-args): the command grows subcommands, completions and a
+# man page (CLI 2/4 to 4/4), which clap_complete and clap_mangen generate from the
+# same declaration. Only `derive`, `std`, `help`, `usage` and `error-context`
+# are on, no colours or suggestions beyond what the messages need.
+clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
+clap_complete = "4"
+clap_mangen = "0.2"
 # The ids the store gives new workspaces, panes, folders and saved commands,
 # as `crypto.randomUUID()` gave them (v4); hangar-core already builds it.
 uuid = { version = "1.24.0", features = ["v4"] }
