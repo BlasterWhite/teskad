@@ -461,6 +461,37 @@ mod window_opacity {
         assert_eq!(window_alpha_of(f32::INFINITY), 1.0);
     }
 
+    /// The setting goes from a percent to the alpha the backgrounds are drawn
+    /// with without a step of its own: every percent from the floor to 100 is
+    /// a different alpha, each above the last, and the alpha is the percent.
+    /// (A window that looks as if it moved in steps does so below this, in the
+    /// surface the GPU draws it to: `app/surface.rs`.)
+    #[test]
+    fn every_percent_is_its_own_alpha_in_order() {
+        let floor = (MIN_WINDOW_OPACITY * 100.0).round() as u32;
+        let alphas: Vec<f32> = (floor..=100)
+            .map(|percent| {
+                let theme = default_theme().with_window_opacity(f64::from(percent) / 100.0);
+                assert_eq!(theme.window_opacity, percent as f32 / 100.0, "{percent}");
+                if cfg!(target_os = "linux") {
+                    assert_eq!(theme.window_alpha(), theme.window_opacity, "{percent}");
+                    let colour = theme.see_through(theme.palette.bg);
+                    assert!((colour.a - theme.palette.bg.a * theme.window_alpha()).abs() < 1e-6);
+                }
+                theme.window_alpha()
+            })
+            .collect();
+        assert_eq!(alphas.len(), (100 - floor + 1) as usize);
+        if cfg!(target_os = "linux") {
+            assert!(
+                alphas.windows(2).all(|pair| pair[0] < pair[1]),
+                "{alphas:?}"
+            );
+            assert_eq!(alphas[0], MIN_WINDOW_OPACITY);
+        }
+        assert_eq!(*alphas.last().unwrap(), 1.0);
+    }
+
     #[test]
     fn at_1_a_theme_is_the_bundled_one() {
         let theme = default_theme();

@@ -10,6 +10,9 @@ Every release, with its installers, is on the
 
 ## [Unreleased]
 
+### Added
+- At each start, on Linux, the app writes to stderr and to `teskad.log` the surface format and alpha mode its renderer draws the window with, next to what the GPU offers (lines starting `[surface]`). It is the information needed to see why the window's opacity does not vary smoothly on a given machine.
+
 ## [2.6.0] - 2026-11-27
 
 This fork is independent and not affiliated with the original HangarAI project: the app no longer points at that project's services.

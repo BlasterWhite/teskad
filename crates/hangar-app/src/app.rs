@@ -15,6 +15,7 @@
 mod gpu;
 mod hooks;
 mod shell;
+mod surface;
 
 use hangar_i18n::APP_NAME;
 use std::collections::{HashMap, HashSet};
@@ -283,7 +284,7 @@ impl App {
         };
         app.cache_themes();
         let host = core.host().clone();
-        let load = Task::perform(services::core::load_state(host), Message::Booted);
+        let load = Task::perform(services::core::load_state(host.clone()), Message::Booted);
         let detect = Task::perform(services::core::detect(), Message::Detected);
         let screenshot = match crate::shell::dev_screenshot::requested() {
             Some(_) => crate::shell::dev_screenshot::capture(main_window),
@@ -297,10 +298,12 @@ impl App {
         } else {
             Task::none()
         };
+        // Once the window is open: what iced draws its surface with, in the log.
+        let surface = surface::report(main_window, host);
         (
             app,
             Task::batch([
-                open,
+                open.chain(surface),
                 load,
                 detect,
                 screenshot,
