@@ -173,16 +173,16 @@ depends = [
 # installs the same file. StartupWMClass is the window class the compositor
 # matches windows to.
 desktopTemplate = "packaging/linux/teskad.desktop"
-# The scalable icon, which docks draw at whatever size they need.
-# The man page and the completions are made by packaging/linux/shell-files.sh
-# (run by build.sh) into target/dist/share, before the packager runs.
-files = {
-  "packaging/icons/linux/teskad.svg" = "usr/share/icons/hicolor/scalable/apps/teskad.svg",
-  "../../target/dist/share/man/man1/teskad.1.gz" = "usr/share/man/man1/teskad.1.gz",
-  "../../target/dist/share/bash-completion/completions/teskad" = "usr/share/bash-completion/completions/teskad",
-  "../../target/dist/share/zsh/site-functions/_teskad" = "usr/share/zsh/site-functions/_teskad",
-  "../../target/dist/share/fish/vendor_completions.d/teskad.fish" = "usr/share/fish/vendor_completions.d/teskad.fish",
-}
+# The scalable icon, which docks draw at whatever size they need, and the man
+# page and completions that packaging/linux/shell-files.sh (run by build.sh)
+# makes into target/dist/share before the packager runs. A table of its own:
+# an inline table cannot span lines before TOML 1.1.
+[package.metadata.packager.deb.files]
+"packaging/icons/linux/teskad.svg" = "usr/share/icons/hicolor/scalable/apps/teskad.svg"
+"../../target/dist/share/man/man1/teskad.1.gz" = "usr/share/man/man1/teskad.1.gz"
+"../../target/dist/share/bash-completion/completions/teskad" = "usr/share/bash-completion/completions/teskad"
+"../../target/dist/share/zsh/site-functions/_teskad" = "usr/share/zsh/site-functions/_teskad"
+"../../target/dist/share/fish/vendor_completions.d/teskad.fish" = "usr/share/fish/vendor_completions.d/teskad.fish"
 
 [package.metadata.packager.appimage]
 # The host provides every library (see docs/native/PACKAGING.md, "AppImage"):
