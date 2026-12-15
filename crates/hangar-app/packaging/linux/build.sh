@@ -32,6 +32,10 @@ for binary in teskad teskad-webview; do
   fi
 done
 
+# The man page and the shell completions, made by the binary just checked and
+# installed by the .deb and the .rpm (target/dist/share, see Cargo.toml).
+"$packaging/linux/shell-files.sh" "$target_dir/dist/teskad" "$target_dir/dist"
+
 # teskad-node for x86_64 and arm64, checked where the packager's `resources`
 # and the .rpm's assets take them from: target/node (into usr/lib/teskad).
 stage_node_binaries "$target_dir"

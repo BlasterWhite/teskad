@@ -173,8 +173,16 @@ depends = [
 # installs the same file. StartupWMClass is the window class the compositor
 # matches windows to.
 desktopTemplate = "packaging/linux/teskad.desktop"
-# The scalable icon, which docks draw at whatever size they need.
-files = { "packaging/icons/linux/teskad.svg" = "usr/share/icons/hicolor/scalable/apps/teskad.svg" }
+# The scalable icon, which docks draw at whatever size they need, and the man
+# page and completions that packaging/linux/shell-files.sh (run by build.sh)
+# makes into target/dist/share before the packager runs. A table of its own:
+# an inline table cannot span lines before TOML 1.1.
+[package.metadata.packager.deb.files]
+"packaging/icons/linux/teskad.svg" = "usr/share/icons/hicolor/scalable/apps/teskad.svg"
+"../../target/dist/share/man/man1/teskad.1.gz" = "usr/share/man/man1/teskad.1.gz"
+"../../target/dist/share/bash-completion/completions/teskad" = "usr/share/bash-completion/completions/teskad"
+"../../target/dist/share/zsh/site-functions/_teskad" = "usr/share/zsh/site-functions/_teskad"
+"../../target/dist/share/fish/vendor_completions.d/teskad.fish" = "usr/share/fish/vendor_completions.d/teskad.fish"
 
 [package.metadata.packager.appimage]
 # The host provides every library (see docs/native/PACKAGING.md, "AppImage"):
@@ -228,6 +236,10 @@ assets = [
   { source = "crates/hangar-app/packaging/icons/linux/256x256.png", dest = "/usr/share/icons/hicolor/256x256/apps/teskad.png", mode = "644" },
   { source = "crates/hangar-app/packaging/icons/linux/512x512.png", dest = "/usr/share/icons/hicolor/512x512/apps/teskad.png", mode = "644" },
   { source = "crates/hangar-app/packaging/icons/linux/teskad.svg", dest = "/usr/share/icons/hicolor/scalable/apps/teskad.svg", mode = "644" },
+  { source = "target/dist/share/man/man1/teskad.1.gz", dest = "/usr/share/man/man1/teskad.1.gz", mode = "644" },
+  { source = "target/dist/share/bash-completion/completions/teskad", dest = "/usr/share/bash-completion/completions/teskad", mode = "644" },
+  { source = "target/dist/share/zsh/site-functions/_teskad", dest = "/usr/share/zsh/site-functions/_teskad", mode = "644" },
+  { source = "target/dist/share/fish/vendor_completions.d/teskad.fish", dest = "/usr/share/fish/vendor_completions.d/teskad.fish", mode = "644" },
 ]
 
 # What the two executables need from the system, as the .deb's Depends lists it.
