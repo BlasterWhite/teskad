@@ -17,6 +17,7 @@ pub mod folder;
 pub mod git_form;
 pub mod hooks;
 mod kits_dialog;
+pub mod open_folder;
 mod sweep;
 #[cfg(test)]
 pub(crate) mod testing;

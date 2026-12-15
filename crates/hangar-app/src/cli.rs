@@ -66,8 +66,19 @@ pub(crate) struct Cli {
     #[arg(long)]
     mcp: bool,
 
-    /// Open this folder as a workspace
-    folder: Option<open::Folder>,
+    /// Open this folder as a workspace, made if it has none (`.` is the
+    /// current folder). A running Teskad brings it forward and this command
+    /// returns at once.
+    #[arg(value_name = "FOLDER")]
+    folder: Option<std::path::PathBuf>,
+
+    /// Name of the workspace, when it is made (the folder's name by default)
+    #[arg(long, requires = "folder")]
+    name: Option<String>,
+
+    /// Make the workspace with a shell rather than an orchestrator
+    #[arg(long, requires = "folder")]
+    no_orchestrator: bool,
 
     /// Everything after `--`: ignored, kept for the programs that relaunch
     /// the app with `-- <mode> …`
@@ -147,8 +158,12 @@ where
         Action::Mcp
     } else if let Some(command) = cli.command {
         Action::Run(RunKind::Command(command))
-    } else if let Some(folder) = cli.folder {
-        Action::Run(RunKind::Folder(folder))
+    } else if let Some(path) = cli.folder {
+        Action::Run(RunKind::Folder(open::Folder {
+            path,
+            name: cli.name,
+            orchestrator: !cli.no_orchestrator,
+        }))
     } else {
         Action::OpenApp
     })
@@ -159,11 +174,33 @@ fn is_serial_number(arg: &OsString) -> bool {
     arg.to_str().is_some_and(|arg| arg.starts_with("-psn_"))
 }
 
+/// `teskad <folder>`: the folder checked and, when an app is running, handed
+/// to it. `Ok(Some(request))` means no app is running and this process is to
+/// become it, starting on `request`; `Ok(None)` is done (exit code 0).
+/// The messages go to the terminal, here.
+pub(crate) fn open_folder(
+    folder: open::Folder,
+) -> Result<Option<crate::workspace_dialog::open_folder::OpenRequest>, ExitCode> {
+    console::attach();
+    match open::resolve(folder) {
+        Ok(open::Outcome::Handed(said)) => {
+            println!("{said}");
+            Ok(None)
+        }
+        Ok(open::Outcome::Start(request)) => Ok(Some(request)),
+        Err(error) => {
+            eprintln!("teskad: {error}");
+            Err(ExitCode::FAILURE)
+        }
+    }
+}
+
 /// The command of a [`RunKind`], run to its end.
 pub(crate) fn run(kind: RunKind) -> ExitCode {
     console::attach();
     match kind {
-        RunKind::Folder(folder) => open::run(folder),
+        // Started by `main`, which may have to become the app.
+        RunKind::Folder(_) => unreachable!("main opens a folder with `open_folder`"),
         RunKind::Command(Command::Workspaces(args)) => remote::workspaces(args),
         RunKind::Command(Command::Panes(args)) => remote::panes(args),
         RunKind::Command(Command::Send(args)) => remote::send(args),
@@ -176,6 +213,9 @@ pub(crate) fn run(kind: RunKind) -> ExitCode {
 
 /// The message of a command that is declared and not written yet, on stderr,
 /// with exit code 1.
+// No command is left declared-only since `<folder>` was written; kept for the next
+// one that is declared before it is built.
+#[allow(dead_code)]
 pub(crate) fn not_implemented(what: &str) -> ExitCode {
     eprintln!("teskad {what}: not implemented yet");
     ExitCode::FAILURE
@@ -323,6 +363,52 @@ mod tests {
             parse(&["some/dir"]).unwrap(),
             Action::Run(RunKind::Folder(_))
         ));
+    }
+
+    fn folder(args: &[&str]) -> open::Folder {
+        match parse(args).unwrap() {
+            Action::Run(RunKind::Folder(folder)) => folder,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_folder_takes_the_options_of_teskad_node_workspace_add() {
+        let plain = folder(&["."]);
+        assert_eq!(plain.path, std::path::PathBuf::from("."));
+        assert_eq!(plain.name, None);
+        assert!(plain.orchestrator);
+
+        let named = folder(&["with space/dir", "--name", "Shop", "--no-orchestrator"]);
+        assert_eq!(named.path, std::path::PathBuf::from("with space/dir"));
+        assert_eq!(named.name.as_deref(), Some("Shop"));
+        assert!(!named.orchestrator);
+        // The options may come first, too.
+        assert_eq!(folder(&["--name", "X", "dir"]).name.as_deref(), Some("X"));
+    }
+
+    #[test]
+    fn the_folder_options_mean_nothing_without_a_folder() {
+        assert_eq!(
+            kind(&["--name", "X"]),
+            clap::error::ErrorKind::MissingRequiredArgument
+        );
+        assert_eq!(
+            kind(&["--no-orchestrator"]),
+            clap::error::ErrorKind::MissingRequiredArgument
+        );
+    }
+
+    #[test]
+    fn help_says_how_to_open_a_folder() {
+        let help = parse(&["--help"]).unwrap_err().to_string();
+        for word in [
+            "Usage: teskad [OPTIONS] [FOLDER]",
+            "--name",
+            "--no-orchestrator",
+        ] {
+            assert!(help.contains(word), "{word} missing from:\n{help}");
+        }
     }
 
     #[test]

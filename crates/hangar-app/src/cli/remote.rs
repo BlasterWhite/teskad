@@ -34,7 +34,7 @@ use std::time::Duration;
 use clap::Args;
 use serde_json::{Value, json};
 
-const NOT_RUNNING: &str = "Teskad is not running: start it, then try again";
+pub(super) const NOT_RUNNING: &str = "Teskad is not running: start it, then try again";
 
 /// The board's columns, in order, as `hangar_core::board::COLUMNS`.
 const COLUMNS: [&str; 4] = ["todo", "doing", "review", "done"];

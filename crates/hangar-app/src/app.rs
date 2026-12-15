@@ -35,6 +35,11 @@ use crate::services::inbox::InboxReceiver;
 use crate::services::{self, CoreEvent, CoreHandles, Services};
 use crate::shell::{WindowKind, windows};
 use crate::state::{Model, Snapshot, persist};
+use crate::workspace_dialog::open_folder::{self, OpenRequest};
+
+/// What the second copy of the program asks an app that is running, over the
+/// local API (`hangar_core::server::OPEN_FOLDER`).
+use hangar_core::server::OPEN_FOLDER as OPEN_FOLDER_OP;
 
 /// Every package, once: its directory (module and field name) and its route
 /// in `Message`. The callback macro gets the whole list.
@@ -147,8 +152,17 @@ macro_rules! define_packages {
 
 packages!(define_packages);
 
-/// Runs the app until its main window closes.
-pub fn run() -> iced::Result {
+/// The folder `teskad <folder>` started the app with, until `boot` takes it.
+/// `iced::daemon` calls `App::boot` with no argument, so it goes through here.
+static STARTUP_FOLDER: std::sync::Mutex<Option<OpenRequest>> = std::sync::Mutex::new(None);
+
+/// Runs the app until its main window closes. `open` is the folder of
+/// `teskad <folder>`: once the state and the agent detection are in, it is
+/// brought forward as a workspace, made if there was none.
+pub fn run(open: Option<OpenRequest>) -> iced::Result {
+    *STARTUP_FOLDER
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner()) = open;
     // The login shell's PATH, which the pane shells wait on, asked now so its
     // rc files run beside the GPU probe and iced's instance instead of after
     // them; core collects the answer (path_env.rs). A child process, not a
@@ -237,6 +251,10 @@ pub struct App {
     /// left them, for what follows a change of either.
     last_active: Option<String>,
     last_view: crate::shell::View,
+    /// The folder the app was started on, waiting for the state and the
+    /// detection of the agents (which says whether a workspace starts with an
+    /// orchestrator).
+    pending_open: Option<OpenRequest>,
 }
 
 impl App {
@@ -281,6 +299,10 @@ impl App {
             save_held: false,
             last_active: None,
             last_view: crate::shell::View::default(),
+            pending_open: STARTUP_FOLDER
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .take(),
         };
         app.cache_themes();
         let host = core.host().clone();
@@ -334,6 +356,15 @@ impl App {
             request.reply.send(Err(starting()));
             return Task::none();
         }
+        // A second `teskad <folder>`: the window is the one that writes
+        // `state.json`, so it is the one that opens the folder. Asked before
+        // the detection of the agents is in, it is told to try again.
+        if let Message::Control(crate::control::Msg::Request(request)) = &message
+            && request.channel == services::Channel::Internal
+            && request.op == OPEN_FOLDER_OP
+        {
+            return self.open_folder_request(request);
+        }
         // The panes off screen are looked at with the pane logic's tick, and
         // before it, so that it reads what they printed since the last.
         if matches!(message, Message::PanesLogic(crate::panes_logic::Msg::Tick)) {
@@ -354,6 +385,7 @@ impl App {
                 Task::batch([
                     Task::done(Message::Panes(crate::panes::Msg::ShellsDetected)),
                     self.offer_setup(),
+                    self.open_pending(),
                 ])
             }
             Message::SaveDue(revision) => self.save_if_due(revision),
@@ -470,7 +502,54 @@ impl App {
             tasks.push(crate::shell::notice::show(&mut self.model, notice));
         }
         tasks.push(self.offer_setup());
+        tasks.push(self.open_pending());
         Task::batch(tasks)
+    }
+
+    fn open_folder_request(&mut self, request: &services::ControlRequest) -> Task<Message> {
+        if !self.pkg.setup.detected {
+            request.reply.send(Err(starting()));
+            return Task::none();
+        }
+        match OpenRequest::from_args(&request.args) {
+            Ok(open) => {
+                let (answer, task) = self.open_folder(&open);
+                request.reply.send(Ok(answer));
+                task
+            }
+            Err(error) => {
+                request.reply.send(Err(error));
+                Task::none()
+            }
+        }
+    }
+
+    /// The folder of the command line, once everything it needs is in: the
+    /// state, to know whether a workspace is on it, and the detection, to
+    /// know which agent an orchestrator would run.
+    fn open_pending(&mut self) -> Task<Message> {
+        if !self.model.live.hydrated || !self.pkg.setup.detected {
+            return Task::none();
+        }
+        let Some(request) = self.pending_open.take() else {
+            return Task::none();
+        };
+        self.open_folder(&request).1
+    }
+
+    /// Brings the workspace on a folder in front, making it when there is
+    /// none, and the window with it.
+    fn open_folder(&mut self, request: &OpenRequest) -> (serde_json::Value, Task<Message>) {
+        let opened = open_folder::open(&mut self.model, request);
+        let answer = open_folder::answer(&self.model, &opened);
+        let show = self.intent(Intent::ActivateWorkspace(opened.id().clone()));
+        // A window left minimised or behind others is brought back; one
+        // that is a workspace's own was raised by the activation.
+        let raise = Task::batch([
+            window::minimize(self.main_window, false),
+            window::gain_focus(self.main_window),
+        ]);
+        (answer, Task::batch([show, raise]))
     }
 
     /// The agents' setup, at start, once the state and the detection are

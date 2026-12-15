@@ -65,18 +65,29 @@ fn main() -> std::process::ExitCode {
             services::core::run_mcp();
             std::process::ExitCode::SUCCESS
         }
-        cli::Action::Run(kind) => cli::run(kind),
-        cli::Action::OpenApp => match open_app() {
-            Ok(()) => std::process::ExitCode::SUCCESS,
-            Err(error) => {
-                eprintln!("{error}");
-                std::process::ExitCode::FAILURE
-            }
+        // `teskad <folder>`: an app that is running is handed the folder and
+        // this process ends; otherwise it becomes the app, on that folder.
+        cli::Action::Run(cli::RunKind::Folder(folder)) => match cli::open_folder(folder) {
+            Ok(None) => std::process::ExitCode::SUCCESS,
+            Ok(Some(request)) => start(Some(request)),
+            Err(code) => code,
         },
+        cli::Action::Run(kind) => cli::run(kind),
+        cli::Action::OpenApp => start(None),
     }
 }
 
-fn open_app() -> iced::Result {
+fn start(open: Option<workspace_dialog::open_folder::OpenRequest>) -> std::process::ExitCode {
+    match open_app(open) {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+fn open_app(open: Option<workspace_dialog::open_folder::OpenRequest>) -> iced::Result {
     if let Err(refusal) = dev_guard() {
         eprintln!("{refusal}");
         std::process::exit(2);
@@ -84,7 +95,7 @@ fn open_app() -> iced::Result {
     // Before anything reads or writes a folder: the official app's data is
     // copied into Teskad's own the first time (hangar_core::migrate).
     report_migration(&hangar_core::migrate::run_at_startup());
-    app::run()
+    app::run(open)
 }
 
 /// What the first-launch import did, on stderr: it never stops the start, a

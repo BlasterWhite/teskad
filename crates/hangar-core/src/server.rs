@@ -961,6 +961,73 @@ async fn control(
     answer.map(Json).map_err(control_failed)
 }
 
+// ---------------------------------------------------------------------------
+// `teskad <folder>` on an app that is already running
+//
+// A second copy of the program must not open a second window on the same
+// `state.json`: it hands the folder to the first one over this route, with the
+// token of the endpoint file (the outside one), and exits. The window answers
+// as Hangar itself does (`ask_internal`): no agent's tool offers it, and the
+// control route refuses its name. A pane has no business adding workspaces
+// behind the person's back (that is `workspace_create`, with its consent), so
+// its token is refused here.
+// ---------------------------------------------------------------------------
+
+/// The internal request the window answers to open a folder as a workspace.
+pub const OPEN_FOLDER: &str = "app_open_folder";
+
+/// Long enough for a busy window; the window answers at once otherwise.
+const OPEN_FOLDER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
+#[derive(Deserialize)]
+struct OpenFolderBody {
+    /// An absolute path to a folder. The caller has normalised it already;
+    /// it is checked again here since this is the app's own door.
+    path: String,
+    /// The workspace's name when it is created; the folder's own by default.
+    #[serde(default)]
+    name: Option<String>,
+    /// Whether a workspace created here starts with an orchestrator.
+    #[serde(default = "yes")]
+    orchestrator: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+async fn open_folder(
+    State(state): State<Arc<ApiState>>,
+    headers: HeaderMap,
+    Json(body): Json<OpenFolderBody>,
+) -> ApiResult {
+    if let Caller::Pane(_) = authorize(&state, &headers)? {
+        return Err(bad(
+            StatusCode::FORBIDDEN,
+            "a pane cannot open a folder as a workspace: use workspace_create",
+        ));
+    }
+    let path = std::path::Path::new(&body.path);
+    if !path.is_absolute() {
+        return Err(bad(StatusCode::BAD_REQUEST, "'path' must be absolute"));
+    }
+    if !path.is_dir() {
+        return Err(bad(
+            StatusCode::BAD_REQUEST,
+            format!("{} is not a folder", body.path),
+        ));
+    }
+    let args = json!({
+        "path": body.path,
+        "name": body.name,
+        "orchestrator": body.orchestrator,
+    });
+    crate::control::ask_internal(&state.host, OPEN_FOLDER, args, OPEN_FOLDER_TIMEOUT)
+        .await
+        .map(Json)
+        .map_err(control_failed)
+}
+
 fn control_failed(err: ControlError) -> ApiError {
     match err {
         ControlError::Refused(message) => bad(StatusCode::BAD_REQUEST, message),
@@ -1230,6 +1297,7 @@ fn router(state: Arc<ApiState>, kit_tabs: KitTabRoute) -> Router {
         .route("/api/bridge/{pane}/briefing", get(bridge_briefing))
         .route("/api/bridge/{pane}/ask/{id}", get(bridge_ask))
         .route("/api/control/{op}", post(control))
+        .route("/api/open_folder", post(open_folder))
         .route("/api/phone/share", post(phone_share))
         .route("/api/worktrees", get(list_worktrees))
         .route("/api/worktrees/clean", post(clean_worktrees))
@@ -1725,6 +1793,99 @@ mod tests {
             control_caller(&api, APP).await,
             json!({ "paneId": "p-leo", "paneName": "Leo", "cwd": "/w" })
         );
+    }
+
+    /// The window answers `app_open_folder` on the internal event; this one
+    /// answers with what it was asked, as `control_caller` does.
+    async fn open_folder_asked(api: &Api, token: &str, body: Value) -> (StatusCode, Value, Value) {
+        let mut events = api.host.subscribe();
+        let window = tokio::spawn(async move {
+            loop {
+                if let Ok(crate::host::Event::ControlInternal(request)) = events.recv().await {
+                    let asked = json!({ "op": request.op, "args": request.args });
+                    crate::control::control_reply(
+                        request.id,
+                        true,
+                        Some(json!({ "created": true })),
+                        None,
+                    );
+                    return asked;
+                }
+            }
+        });
+        let call = api.call("POST", "/api/open_folder", token, Some(body));
+        let (status, answer) =
+            match tokio::time::timeout(std::time::Duration::from_secs(2), call).await {
+                Ok(done) => done,
+                Err(_) => panic!("no answer"),
+            };
+        let asked = if status == StatusCode::OK {
+            window.await.unwrap()
+        } else {
+            window.abort();
+            Value::Null
+        };
+        (status, answer, asked)
+    }
+
+    #[tokio::test]
+    async fn the_outside_token_opens_a_folder_through_the_window() {
+        let api = api();
+        let body = json!({ "path": api.cwd, "name": "Mine", "orchestrator": false });
+        let (status, answer, asked) = open_folder_asked(&api, OUTSIDE, body).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert_eq!(answer, json!({ "created": true }));
+        assert_eq!(asked["op"], "app_open_folder");
+        assert_eq!(
+            asked["args"],
+            json!({ "path": api.cwd, "name": "Mine", "orchestrator": false })
+        );
+        // The defaults: the folder's own name, with an orchestrator.
+        let (_, _, asked) = open_folder_asked(&api, APP, json!({ "path": api.cwd })).await;
+        assert_eq!(
+            asked["args"],
+            json!({ "path": api.cwd, "name": null, "orchestrator": true })
+        );
+    }
+
+    #[tokio::test]
+    async fn opening_a_folder_is_refused_to_a_pane_a_bad_token_and_a_bad_path() {
+        let api = api();
+        let path = json!({ "path": api.cwd });
+        let call = |token: &'static str, body: Value| {
+            api.call("POST", "/api/open_folder", token, Some(body))
+        };
+        assert_eq!(
+            call(Box::leak(api.gus.clone().into_boxed_str()), path.clone())
+                .await
+                .0,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(call("nope", path).await.0, StatusCode::UNAUTHORIZED);
+        let relative = call(OUTSIDE, json!({ "path": "some/dir" })).await;
+        assert_eq!(relative.0, StatusCode::BAD_REQUEST);
+        let missing = format!("{}/absent", api.cwd);
+        let missing = call(OUTSIDE, json!({ "path": missing })).await;
+        assert_eq!(missing.0, StatusCode::BAD_REQUEST);
+        assert!(missing.1["error"]
+            .as_str()
+            .unwrap()
+            .contains("not a folder"));
+    }
+
+    #[tokio::test]
+    async fn opening_a_folder_without_a_window_is_unavailable() {
+        let api = api();
+        // Nobody subscribed: the first request finds no window to wait for.
+        let (status, _) = api
+            .call(
+                "POST",
+                "/api/open_folder",
+                OUTSIDE,
+                Some(json!({ "path": api.cwd })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     }
 
     #[tokio::test]

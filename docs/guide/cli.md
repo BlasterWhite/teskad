@@ -13,6 +13,38 @@ teskad send Luna "run the tests again"
 teskad board --column doing
 ```
 
+## Opening a folder
+
+```bash
+teskad .
+teskad ~/code/shop --name Boutique
+```
+
+`teskad <folder>` opens a folder as a workspace. If a workspace already sits on that folder, it
+comes to the front. If not, Teskad makes one the way the new workspace dialog does: one pane
+running the orchestrator's agent, or a shell when no agent is installed. The same folder is never
+added twice, even when the saved workspace reaches it through a link.
+
+- With Teskad closed, it starts on that workspace.
+- With Teskad open, the running window switches to it and the command prints one line and returns
+  with code 0. No second copy starts, so nothing else writes `state.json`.
+
+`.`, relative paths, paths with spaces and links to folders all work: the folder is turned into an
+absolute path with links followed before anything else happens. A path that does not exist, or a
+file, prints a message on stderr and exits with code 1.
+
+| Option | Effect |
+| --- | --- |
+| `--name <name>` | Name of the workspace when it is made. The folder's name by default. A workspace that already exists keeps its name. |
+| `--no-orchestrator` | Make it with a shell instead of an orchestrator. |
+
+Both are the options of `teskad-node workspace add`. They only go with a folder.
+
+If you start `teskad <folder>` twice within the first second of an app launch, before the app has
+written its endpoint file, you get two apps, as with any second `teskad`. After an update, Teskad
+relaunches with the same arguments from the same folder, finds the workspace it made and brings it
+to the front.
+
 ## How it reaches the app
 
 The running app writes its port and a token to `~/.teskad/endpoint.json` at each launch. The
