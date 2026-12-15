@@ -330,3 +330,20 @@ fn a_merged_worktree_cannot_be_removed_as_an_unmerged_one() {
     assert!(err.contains("not an unmerged worktree"), "{err}");
     assert!(wt.exists());
 }
+
+#[test]
+fn naming_some_orphans_is_refused_because_prune_cannot_be_aimed() {
+    let Some(main) = repo("orphans") else { return };
+    let a = worktree(&main, "a", true);
+    let b = worktree(&main, "b", true);
+    std::fs::remove_dir_all(&a).expect("gone");
+    std::fs::remove_dir_all(&b).expect("gone");
+    let ids = ["a".to_string()];
+    let out = clean_safe(&main, &[], Some(&ids)).expect("clean");
+    assert!(out.pruned.is_empty());
+    assert_eq!(out.refused.len(), 1);
+    assert_eq!(survey(&main, &[]).expect("survey").orphans.len(), 2);
+    // Naming them all, or none, prunes them.
+    let out = clean_safe(&main, &[], None).expect("clean");
+    assert_eq!(out.pruned.len(), 2);
+}

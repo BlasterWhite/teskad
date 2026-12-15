@@ -558,7 +558,23 @@ pub fn clean_safe(dir: &Path, held: &[String], ids: Option<&[String]>) -> Result
         .iter()
         .filter(|entry| entry.safe && is_wanted(entry))
         .collect();
-    if !orphans.is_empty() {
+    // `git worktree prune` forgets every orphan at once and cannot be aimed.
+    // Naming only some of them would prune the others too: refused.
+    let all_orphans = overview.orphans.iter().filter(|entry| entry.safe).count();
+    let prune = if ids.is_some() && !orphans.is_empty() && orphans.len() < all_orphans {
+        for entry in &orphans {
+            out.refused.push(Refused {
+                id: entry.id.clone(),
+                reason: "git prunes all orphans together, so it cannot forget only some: \
+                         call again without ids"
+                    .into(),
+            });
+        }
+        false
+    } else {
+        !orphans.is_empty()
+    };
+    if prune {
         match git::git_text(&main, &["worktree", "prune"]) {
             Ok(_) => {
                 git::forget_shared_roots();

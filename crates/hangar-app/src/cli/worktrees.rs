@@ -107,7 +107,7 @@ impl Backend for Running {
     fn list(&self) -> Result<Value, String> {
         // The sizes are measured in the background: this is not a loop, so it
         // may wait a few seconds for them.
-        self.app.get(&self.path("/api/worktrees?wait=1"))
+        self.app.get(&self.path("/api/worktrees?wait=true"))
     }
 
     fn clean(&self, ids: &[String]) -> Result<Value, String> {

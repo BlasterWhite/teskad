@@ -2023,6 +2023,39 @@ mod tests {
         assert!(!wt.exists());
     }
 
+    /// The query the command line sends: a bool serde reads, never `1`.
+    #[tokio::test]
+    async fn the_listing_answers_the_query_the_command_line_sends() {
+        let Some(main) = fixture::repo("route-wait") else {
+            return;
+        };
+        let _wt = fixture::worktree(&main, "done", true);
+        fixture::deliver(&main, "done");
+        let api = api();
+        let window = window(&api, &main, Vec::new());
+        for query in [
+            "/api/worktrees?wait=true",
+            "/api/worktrees?wait=false",
+            "/api/worktrees",
+        ] {
+            let (status, body) = worktrees_call(&api, "GET", query, OUTSIDE, &main, None).await;
+            assert_eq!(status, StatusCode::OK, "{query}: {body}");
+            assert_eq!(body["merged"][0]["branch"], "done", "{query}");
+        }
+        // Waiting for the sizes, they are known.
+        let (_, body) = worktrees_call(
+            &api,
+            "GET",
+            "/api/worktrees?wait=true",
+            OUTSIDE,
+            &main,
+            None,
+        )
+        .await;
+        window.abort();
+        assert!(body["merged"][0]["sizeBytes"].is_u64(), "{body}");
+    }
+
     #[tokio::test]
     async fn the_orchestrator_cannot_clean_what_has_a_pane_or_is_unmerged() {
         let Some(main) = fixture::repo("route-refuse") else {
