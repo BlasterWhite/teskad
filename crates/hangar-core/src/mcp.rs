@@ -269,6 +269,7 @@ fn tool_definitions() -> Value {
             manager_tool_definitions(),
             repository_tool_definitions(),
             delegation_tool_definitions(),
+            worktree_tool_definitions(),
         ] {
             all.extend(more.as_array().into_iter().flatten().cloned());
         }
@@ -883,6 +884,30 @@ fn kit_tool_definitions() -> Value {
 
 /// A repository to a workspace, apart from the rest for the same reason as the
 /// project manager's.
+/// The worktrees of the orchestrator's workspace: what is there and what is
+/// safe to remove. Both are the orchestrator's alone, checked by the API as
+/// `worker_spawn` is by the window, and both go through `worktree_sweep`, whose
+/// one rule decides what « safe » is.
+fn worktree_tool_definitions() -> Value {
+    json!([
+        {
+            "name": "worktree_list",
+            "description": "List the git worktrees of your workspace in three groups. merged: the branch is on the target branch (what a delivery leaves behind). unmerged: commits the target branch does not have, with how many (ahead), the commits themselves, and the date of the last. orphans: git lists them but their folder is gone. Each entry says whether it is safe to remove (safe: a merged branch with a commit of its own, nothing uncommitted, not locked, no pane open in it; an orphan), why not when it is not (reason), and its size on disk. A size is measured in the background: sizeBytes is null and sizePending true until it is known, so call again later instead of waiting. Reading changes nothing. Only the workspace's orchestrator can call it.",
+            "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
+            "name": "worktree_cleanup",
+            "description": "Remove the worktrees of your workspace that are safe to remove, and nothing else: merged, nothing uncommitted, not locked, a commit of its own, no pane open in it. Each goes with its branch (deleted only when merged), and the orphans are forgotten with `git worktree prune`. {app} reads the rule again when you call, so a worktree that changed since worktree_list is refused. Any other worktree — unmerged, modified, locked, or with a pane open — is refused with the reason and left alone: tell the person about it and let them decide; you never remove an unmerged one, they do it from the command line (`teskad worktrees clean --include-unmerged`). Nothing is removed on a schedule: call this yourself, after a series of deliveries has landed, not after each one. Without ids it removes everything safe. Only the workspace's orchestrator can call it.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "ids": { "type": "array", "items": { "type": "string" }, "description": "Worktrees to remove, by id (the path worktree_list gives) or branch name. Omit to remove every safe one." }
+                }
+            }
+        }
+    ])
+}
+
 fn repository_tool_definitions() -> Value {
     json!([
         {
@@ -1331,6 +1356,14 @@ fn call_tool(api: &Api, name: &str, args: &Value) -> Result<Value, String> {
         "memory_delete" => {
             let id = str_arg("id").ok_or("missing 'id'")?;
             api.delete(&format!("/api/memory/{id}"))
+        }
+        "worktree_list" => api.get("/api/worktrees"),
+        "worktree_cleanup" => {
+            let mut body = json!({});
+            if let Some(ids) = args.get("ids").filter(|ids| ids.is_array()) {
+                body["ids"] = ids.clone();
+            }
+            api.send("POST", "/api/worktrees/clean", body)
         }
         "phone_share" => {
             let mut body = json!({
@@ -2123,6 +2156,26 @@ mod tests {
             assert!(crate::control::OPERATIONS.contains(&name), "{name}");
             assert!(!names_a_file(name), "{name}");
         }
+    }
+
+    /// The orchestrator sees its worktrees and clears the safe ones; the tool
+    /// has no way to say « even the unmerged » or « force ».
+    #[test]
+    fn the_worktree_tools_are_the_orchestrator_s_and_cannot_force() {
+        for name in ["worktree_list", "worktree_cleanup"] {
+            let text = tool(name)["description"].as_str().unwrap().to_string();
+            assert!(text.contains("Only the workspace's orchestrator"), "{name}");
+            assert!(!crate::control::OPERATIONS.contains(&name), "{name}");
+        }
+        let properties = tool("worktree_cleanup")["inputSchema"]["properties"]
+            .as_object()
+            .unwrap()
+            .clone();
+        assert_eq!(properties.keys().collect::<Vec<_>>(), ["ids"]);
+        assert!(tool("worktree_list")["inputSchema"]["properties"]
+            .as_object()
+            .unwrap()
+            .is_empty());
     }
 
     /// A tool says "the agent", not one agent's name: a description that

@@ -72,6 +72,8 @@ pub enum PanelMsg {
     /// A mode of `ORCHESTRATION_PERMISSION_MODES`, or empty for the person's own.
     Permission(String),
     AutoMerge(bool),
+    /// The reminder's « Clean up… »: the worktree panel, on its cleanup.
+    CleanWorktrees,
     /// The "Shared build cache" switch (saved with the rest, by Save).
     BuildCache(bool),
     /// "Empty": asks first, and is refused while a worker of the workspace runs.
@@ -106,6 +108,10 @@ pub struct Panel {
     pub ws: WsId,
     draft: Draft,
     cache: Cache,
+    /// What the worktrees leave to clean, once the survey is back.
+    worktrees: Option<Reminder>,
+    /// How many times the sizes were asked again.
+    size_polls: u8,
     /// The section of Codex's models is folded away. Open to begin with: a
     /// folded section hides what a workspace runs on.
     codex_folded: bool,
@@ -128,6 +134,8 @@ impl Panel {
             ws: ws.id.clone(),
             draft: draft_of(ws),
             cache: Cache::default(),
+            worktrees: None,
+            size_polls: 0,
             codex_folded: false,
         })
     }
@@ -146,6 +154,103 @@ pub fn measure(ws: &str) -> iced::Task<Message> {
             (ws, size)
         },
         |(ws, size)| Message::OrchestrationUi(Msg::CacheSize(ws, size)),
+    )
+}
+
+/// What the reminder says: how many worktrees can go without risk, and how
+/// much room they take.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Reminder {
+    pub count: usize,
+    pub bytes: u64,
+    /// Some sizes are still being measured: `bytes` is a floor.
+    pub pending: bool,
+}
+
+/// How often the sizes are asked again while they are measured, and how long
+/// between two asks. A read of the repository, never a removal.
+const SIZE_POLLS: u8 = 5;
+const SIZE_POLL_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Reads the workspace's worktrees on the blocking pool, `wait` first; the
+/// answer is `Msg::Worktrees`. Nothing here removes anything: the
+/// reminder only counts what the one rule (`worktree_sweep`) calls safe.
+pub fn survey(m: &Model, ws: &str, wait: Option<std::time::Duration>) -> iced::Task<Message> {
+    let Some(workspace) = m.workspace(ws).filter(|ws| !ws.is_hosted()) else {
+        return iced::Task::none();
+    };
+    let (ws, cwd) = (workspace.id.clone(), workspace.cwd.clone());
+    let held = crate::git_ui::worktrees::held_folders(m);
+    iced::Task::perform(
+        async move {
+            if let Some(wait) = wait {
+                tokio::time::sleep(wait).await;
+            }
+            let found = tokio::task::spawn_blocking(move || {
+                hangar_core::worktree_sweep::survey(std::path::Path::new(&cwd), &held)
+            })
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .map(|overview| {
+                let (bytes, pending) = overview.cleanable_size();
+                Reminder {
+                    count: overview.cleanable_count(),
+                    bytes,
+                    pending,
+                }
+            });
+            (ws, found)
+        },
+        |(ws, found)| Message::OrchestrationUi(Msg::Worktrees(ws, found)),
+    )
+}
+
+/// The survey came back. While some sizes are still being measured it asks
+/// again, a few times.
+pub fn surveyed(
+    st: &mut State,
+    m: &Model,
+    ws: &str,
+    found: Option<Reminder>,
+) -> iced::Task<Message> {
+    let Some(panel) = st.panel.as_mut().filter(|panel| panel.ws == ws) else {
+        return iced::Task::none();
+    };
+    panel.worktrees = found;
+    if found.is_some_and(|found| found.pending) && panel.size_polls < SIZE_POLLS {
+        panel.size_polls += 1;
+        return survey(m, ws, Some(SIZE_POLL_EVERY));
+    }
+    iced::Task::none()
+}
+
+/// The reminder's line: shown only when something can go.
+fn reminder_row<'a>(ctx: Ctx<'a>, found: Option<Reminder>) -> Option<Element<'a, Message>> {
+    let found = found.filter(|found| found.count > 0)?;
+    let t = ctx.theme;
+    let words = if found.pending {
+        ctx.i18n
+            .tn(Key::OrchWorktreesReminderUnsized, found.count, &[])
+    } else {
+        ctx.i18n.tn(
+            Key::OrchWorktreesReminder,
+            found.count,
+            &args!("size" => size_text(ctx.model.locale(), found.bytes)),
+        )
+    };
+    Some(
+        row![
+            container(typography::hint(t, words)).width(Length::Fill),
+            button::ghost(t, ctx.t(Key::OrchWorktreesClean))
+                .small()
+                .tip(ctx.t(Key::OrchWorktreesCleanHint))
+                .on_press(msg(PanelMsg::CleanWorktrees)),
+        ]
+        .spacing(tokens::space::LG)
+        .align_y(Alignment::Center)
+        .padding(Padding::from([0.0, tokens::space::XXL]))
+        .into(),
     )
 }
 
@@ -270,6 +375,16 @@ pub fn update(st: &mut State, m: &mut Model, msg: PanelMsg) -> iced::Task<Messag
             }
             panel.cache.asking = panel.cache.size != Some(0);
         }
+        PanelMsg::CleanWorktrees => {
+            // The existing « Clean up merged… », where the person ticks what
+            // goes and confirms: this only takes them there.
+            let ws = panel.ws.clone();
+            return iced::Task::done(Message::Intent(Intent::CloseOverlay))
+                .chain(iced::Task::done(Message::Intent(Intent::OpenWorktrees(ws))))
+                .chain(iced::Task::done(crate::git_ui::worktrees::wrap(
+                    crate::git_ui::worktrees::WtMsg::OpenCleanup,
+                )));
+        }
         PanelMsg::EmptyCancel => panel.cache.asking = false,
         PanelMsg::EmptyConfirm => {
             if let Some(refused) = refuse_while_busy(panel, m) {
@@ -376,87 +491,92 @@ pub fn view<'a>(st: &'a State, ctx: Ctx<'a>, ws_id: &'a WsId) -> Element<'a, Mes
     let changed = !same_settings(&next, &orchestration_of(ws));
     let at_defaults = same_settings(&next, &orchestration_defaults());
 
-    let body = column![
-        typography::label(t, ctx.t(Key::OrchIntro)),
-        status(ctx, ws),
-        section(
-            ctx,
-            Key::OrchSectionWorkers,
-            None,
-            form::group(
-                t,
-                vec![
-                    worker_agent_row(ctx, ws, draft),
-                    permission_row(ctx, draft),
-                    form::row(
-                        t,
-                        ctx.t(Key::OrchBuildCache),
-                        input::switch(t, draft.shared_build_cache)
-                            .on_toggle(|on| msg(PanelMsg::BuildCache(on)))
-                    )
-                    .hint(ctx.t(Key::OrchBuildCacheHint))
-                    .into(),
-                    cache_row(ctx, &panel.cache),
-                ]
-            )
-        ),
-        section(
-            ctx,
-            Key::OrchSectionDeliveries,
-            None,
-            form::group(
-                t,
-                vec![
-                    form::row(
-                        t,
-                        ctx.t(Key::OrchAutoMerge),
-                        input::switch(t, draft.auto_merge)
-                            .on_toggle(|on| msg(PanelMsg::AutoMerge(on)))
-                    )
-                    .hint(ctx.t(Key::OrchAutoMergeHint))
-                    .into(),
-                    text_row(
-                        ctx,
-                        Key::OrchCheckCommand,
-                        ctx.t(Key::OrchCheckHint),
-                        &draft.check_command,
-                        label(ctx, Key::OrchCheckPlaceholder),
-                        None,
-                        PanelMsg::Check,
-                    ),
-                    text_row(
-                        ctx,
-                        Key::OrchBranch,
-                        ctx.t(Key::OrchBranchHint),
-                        &draft.branch,
-                        label(ctx, Key::OrchBranchPlaceholder),
-                        (problems.get(Field::Branch) == Some(Problem::Branch))
-                            .then(|| ctx.t(Key::OrchBranchInvalid).into_owned()),
-                        PanelMsg::Branch,
-                    ),
-                    batch_row(ctx, draft),
-                ]
-            )
-        ),
+    let mut body =
+        column![typography::label(t, ctx.t(Key::OrchIntro)), status(ctx, ws),].spacing(SECTION_GAP);
+    if let Some(reminder) = reminder_row(ctx, panel.worktrees) {
+        body = body.push(reminder);
+    }
+    let body = body.push(
         column![
             section(
                 ctx,
-                Key::OrchSectionModels,
-                Some(Key::OrchModelsHint),
+                Key::OrchSectionWorkers,
+                None,
                 form::group(
                     t,
                     vec![
-                        model_row(ctx, &problems, draft, ModelField::Orchestrator),
-                        model_row(ctx, &problems, draft, ModelField::Worker),
-                        model_row(ctx, &problems, draft, ModelField::Reviewer),
+                        worker_agent_row(ctx, ws, draft),
+                        permission_row(ctx, draft),
+                        form::row(
+                            t,
+                            ctx.t(Key::OrchBuildCache),
+                            input::switch(t, draft.shared_build_cache)
+                                .on_toggle(|on| msg(PanelMsg::BuildCache(on)))
+                        )
+                        .hint(ctx.t(Key::OrchBuildCacheHint))
+                        .into(),
+                        cache_row(ctx, &panel.cache),
                     ]
                 )
             ),
-            codex_models(ctx, &problems, draft, panel.codex_folded),
+            section(
+                ctx,
+                Key::OrchSectionDeliveries,
+                None,
+                form::group(
+                    t,
+                    vec![
+                        form::row(
+                            t,
+                            ctx.t(Key::OrchAutoMerge),
+                            input::switch(t, draft.auto_merge)
+                                .on_toggle(|on| msg(PanelMsg::AutoMerge(on)))
+                        )
+                        .hint(ctx.t(Key::OrchAutoMergeHint))
+                        .into(),
+                        text_row(
+                            ctx,
+                            Key::OrchCheckCommand,
+                            ctx.t(Key::OrchCheckHint),
+                            &draft.check_command,
+                            label(ctx, Key::OrchCheckPlaceholder),
+                            None,
+                            PanelMsg::Check,
+                        ),
+                        text_row(
+                            ctx,
+                            Key::OrchBranch,
+                            ctx.t(Key::OrchBranchHint),
+                            &draft.branch,
+                            label(ctx, Key::OrchBranchPlaceholder),
+                            (problems.get(Field::Branch) == Some(Problem::Branch))
+                                .then(|| ctx.t(Key::OrchBranchInvalid).into_owned()),
+                            PanelMsg::Branch,
+                        ),
+                        batch_row(ctx, draft),
+                    ]
+                )
+            ),
+            column![
+                section(
+                    ctx,
+                    Key::OrchSectionModels,
+                    Some(Key::OrchModelsHint),
+                    form::group(
+                        t,
+                        vec![
+                            model_row(ctx, &problems, draft, ModelField::Orchestrator),
+                            model_row(ctx, &problems, draft, ModelField::Worker),
+                            model_row(ctx, &problems, draft, ModelField::Reviewer),
+                        ]
+                    )
+                ),
+                codex_models(ctx, &problems, draft, panel.codex_folded),
+            ]
+            .spacing(BLOCK_GAP),
         ]
-        .spacing(BLOCK_GAP),
-    ]
-    .spacing(SECTION_GAP);
+        .spacing(SECTION_GAP),
+    );
 
     let sub = format!("{} · {}", ws.name, ws.cwd);
     let reset = button::ghost(t, ctx.t(Key::OrchReset))
@@ -1506,5 +1626,89 @@ mod tests {
         assert_eq!(size_text(Locale::En, 1536 * 1024 * 1024), "1.5 GB");
         assert_eq!(size_text(Locale::Fr, 1536 * 1024 * 1024), "1,5 Go");
         assert_eq!(size_text(Locale::Fr, 12 * 1024 * 1024), "12 Mo");
+    }
+
+    fn reminder(count: usize, pending: bool) -> Option<Reminder> {
+        Some(Reminder {
+            count,
+            bytes: 1536 * 1024 * 1024,
+            pending,
+        })
+    }
+
+    #[test]
+    fn the_reminder_appears_only_when_something_can_go() {
+        let model = shop(false);
+        let pkg = Packages::default();
+        for found in [None, reminder(0, false)] {
+            assert!(
+                reminder_row(ctx(&model, &pkg), found).is_none(),
+                "{found:?}"
+            );
+        }
+        let row = reminder_row(ctx(&model, &pkg), reminder(3, false)).expect("a reminder");
+        let mut ui = simulate(row);
+        assert!(ui.find("3 finished worktrees, 1.5 GB").is_ok());
+        assert!(ui.find("Clean up…").is_ok());
+        let one = reminder_row(ctx(&model, &pkg), reminder(1, false)).expect("a reminder");
+        assert!(simulate(one).find("1 finished worktree, 1.5 GB").is_ok());
+    }
+
+    #[test]
+    fn a_size_still_being_measured_is_left_out_of_the_line() {
+        let model = shop(false);
+        let pkg = Packages::default();
+        let row = reminder_row(ctx(&model, &pkg), reminder(2, true)).expect("a reminder");
+        let mut ui = simulate(row);
+        assert!(ui.find("2 finished worktrees").is_ok());
+        assert!(ui.find("1.5 GB").is_err());
+    }
+
+    #[test]
+    fn the_reminder_opens_the_existing_cleanup_and_removes_nothing_itself() {
+        let model = shop(false);
+        let pkg = Packages::default();
+        let row = reminder_row(ctx(&model, &pkg), reminder(2, false)).expect("a reminder");
+        let mut ui = simulate(row);
+        ui.click("Clean up…").expect("the button");
+        let said: Vec<Message> = ui.into_messages().collect();
+        assert!(
+            matches!(
+                said.as_slice(),
+                [Message::OrchestrationUi(Msg::Panel(
+                    PanelMsg::CleanWorktrees
+                ))]
+            ),
+            "{said:?}"
+        );
+    }
+
+    #[test]
+    fn the_survey_fills_the_panel_s_reminder_and_asks_again_while_sizes_are_pending() {
+        let model = shop(false);
+        let mut st = opened(&model);
+        let _ = surveyed(&mut st, &model, "w1", reminder(2, true));
+        let panel = st.panel.as_ref().unwrap();
+        assert_eq!(panel.worktrees, reminder(2, true));
+        assert_eq!(panel.size_polls, 1);
+        // Sizes known: no more asks.
+        let _ = surveyed(&mut st, &model, "w1", reminder(2, false));
+        assert_eq!(st.panel.as_ref().unwrap().size_polls, 1);
+        // An answer for another workspace is not this panel's.
+        let _ = surveyed(&mut st, &model, "other", reminder(9, false));
+        assert_eq!(st.panel.as_ref().unwrap().worktrees, reminder(2, false));
+        // Unreadable: no reminder.
+        let _ = surveyed(&mut st, &model, "w1", None);
+        assert_eq!(st.panel.as_ref().unwrap().worktrees, None);
+    }
+
+    #[test]
+    fn the_polling_stops_after_a_few_asks() {
+        let model = shop(false);
+        let mut st = opened(&model);
+        for _ in 0..20 {
+            let _ = surveyed(&mut st, &model, "w1", reminder(1, true));
+        }
+        assert_eq!(st.panel.as_ref().unwrap().size_polls, SIZE_POLLS);
     }
 }

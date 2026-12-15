@@ -64,6 +64,9 @@ pub enum Msg {
     FolderMade(Result<String, String>),
     /// The size of a workspace's build cache, measured.
     CacheSize(WsId, u64),
+    /// The worktree survey of a workspace answered: what can go without risk
+    /// (`None`: it could not be read, so no reminder).
+    Worktrees(WsId, Option<panel::Reminder>),
     /// A workspace's build cache was emptied, or why not.
     CacheEmptied(WsId, Result<(), String>),
     /// An agent's server answered which models it offers, or why it could
@@ -73,6 +76,7 @@ pub enum Msg {
 
 pub fn update(st: &mut State, m: &mut Model, _sv: &Services, msg: Msg) -> Task<Message> {
     match msg {
+        Msg::Worktrees(ws, found) => panel::surveyed(st, m, &ws, found),
         Msg::Panel(message) => panel::update(st, m, message),
         Msg::CacheSize(ws, size) => {
             panel::cache_measured(st, &ws, size);
@@ -290,7 +294,11 @@ pub fn on_intent(
         Intent::OpenOrchestration(ws) | Intent::OpenOverlay(Overlay::Orchestration(ws)) => {
             st.panel = panel::Panel::open(m, ws);
             Some(if st.panel.is_some() {
-                Task::batch([panel::measure(ws), models::ask_every(m)])
+                Task::batch([
+                    panel::measure(ws),
+                    panel::survey(m, ws, None),
+                    models::ask_every(m),
+                ])
             } else {
                 Task::none()
             })

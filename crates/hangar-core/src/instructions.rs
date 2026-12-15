@@ -173,6 +173,16 @@ CI run for its id. `kit_tab_list` says which there are, `kit_tab_open {{kit, tab
 opens one as a pane of the grid too, without taking the keyboard from anyone, and
 `kit_tab_close {{kit, tab, params?}}` closes it.
 
+### Cleaning up worktrees (the workspace's orchestrator only)
+
+Each delivered worker leaves a worktree and a branch behind. After a series of deliveries
+has landed, not after each one, call `worktree_list`: it sorts them into merged, unmerged
+and orphans, with sizes, and says which are `safe`. Then `worktree_cleanup` removes what is
+safe and nothing else (merged, nothing uncommitted, not locked, no pane open in it) and
+prunes the orphans. It refuses the rest with the reason: tell the person about those and let
+them decide. You never remove an unmerged worktree, whose commits would be lost: the person
+does it with `teskad worktrees clean --include-unmerged`. Nothing is removed on a schedule.
+
 ## Global memory
 
 You also have a **persistent global memory**, reached through the MCP tools prefixed

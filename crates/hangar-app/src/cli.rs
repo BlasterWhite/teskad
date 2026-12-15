@@ -3,7 +3,7 @@
 //!
 //! The whole surface is declared in this file so the next tickets only fill
 //! their own module: `cli/remote.rs` (`workspaces`, `panes`, `send`, `board`),
-//! `cli/doctor.rs`, `cli/completions.rs`, and the `<folder>` of CLI 2/4 in
+//! `cli/doctor.rs`, `cli/worktrees.rs`, `cli/completions.rs`, and the `<folder>` of CLI 2/4 in
 //! `cli/open.rs`. Each of those owns its `Args` struct, so adding a flag is
 //! done there and never touches this file, `main.rs` or `Cargo.toml`.
 //!
@@ -42,6 +42,7 @@ mod console;
 mod doctor;
 mod open;
 mod remote;
+mod worktrees;
 
 use std::ffi::OsString;
 use std::process::ExitCode;
@@ -87,6 +88,8 @@ pub(crate) enum Command {
     Send(remote::SendArgs),
     /// Show the task board of the running app
     Board(remote::BoardArgs),
+    /// List the git worktrees of a workspace, or clean them up
+    Worktrees(worktrees::Args),
     /// Check this installation and report what is wrong
     Doctor(doctor::Args),
     /// Print a shell completion script
@@ -165,6 +168,7 @@ pub(crate) fn run(kind: RunKind) -> ExitCode {
         RunKind::Command(Command::Panes(args)) => remote::panes(args),
         RunKind::Command(Command::Send(args)) => remote::send(args),
         RunKind::Command(Command::Board(args)) => remote::board(args),
+        RunKind::Command(Command::Worktrees(args)) => worktrees::run(args),
         RunKind::Command(Command::Doctor(args)) => doctor::run(args),
         RunKind::Command(Command::Completions(args)) => completions::run(args),
     }
@@ -250,6 +254,7 @@ mod tests {
             "panes",
             "send",
             "board",
+            "worktrees",
             "doctor",
             "completions",
             "[FOLDER]",
@@ -282,6 +287,25 @@ mod tests {
             Command::Workspaces(_)
         ));
         assert!(matches!(command(&["send", "1", "hello"]), Command::Send(_)));
+        assert!(matches!(command(&["worktrees"]), Command::Worktrees(_)));
+        assert!(matches!(
+            command(&["worktrees", "--json"]),
+            Command::Worktrees(_)
+        ));
+        assert!(matches!(
+            command(&["worktrees", "clean", "--yes"]),
+            Command::Worktrees(_)
+        ));
+        assert!(matches!(
+            command(&[
+                "worktrees",
+                "clean",
+                "--include-unmerged",
+                "--workspace",
+                "x"
+            ]),
+            Command::Worktrees(_)
+        ));
         assert!(matches!(command(&["doctor"]), Command::Doctor(_)));
         assert!(matches!(
             command(&["completions", "bash"]),

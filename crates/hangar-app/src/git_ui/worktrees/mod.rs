@@ -412,7 +412,7 @@ async fn load(cwd: String) -> Loaded {
 
 /// Every folder a workspace or a pane of Hangar is open in: an agent may be
 /// working there.
-fn held_folders(m: &Model) -> Vec<String> {
+pub(crate) fn held_folders(m: &Model) -> Vec<String> {
     let mut held = Vec::new();
     for ws in &m.state().workspaces {
         held.push(ws.cwd.clone());

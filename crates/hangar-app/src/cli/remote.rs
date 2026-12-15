@@ -95,7 +95,7 @@ pub(super) fn board(args: BoardArgs) -> ExitCode {
 }
 
 /// What a command prints on stdout, or why it failed (stderr, exit code 1).
-fn finish(outcome: Result<String, String>) -> ExitCode {
+pub(super) fn finish(outcome: Result<String, String>) -> ExitCode {
     match outcome {
         Ok(text) => {
             // A closed pipe (`| head`) is not worth a panic.
@@ -192,7 +192,7 @@ fn board_text(args: BoardArgs) -> Result<String, String> {
 // The app
 // ---------------------------------------------------------------------------
 
-struct App {
+pub(super) struct App {
     port: u16,
     token: String,
 }
@@ -200,7 +200,7 @@ struct App {
 impl App {
     /// Reads the endpoint file. No file is an app that is not running; a file
     /// left by one that crashed shows as a refused connection, later.
-    fn connect() -> Result<Self, String> {
+    pub(super) fn connect() -> Result<Self, String> {
         let endpoint = hangar_core::endpoint::read().ok_or(NOT_RUNNING)?;
         Ok(App {
             port: endpoint.port,
@@ -208,15 +208,15 @@ impl App {
         })
     }
 
-    fn get(&self, path: &str) -> Result<Value, String> {
+    pub(super) fn get(&self, path: &str) -> Result<Value, String> {
         self.request("GET", path, None)
     }
 
-    fn control(&self, op: &str, args: Value) -> Result<Value, String> {
+    pub(super) fn control(&self, op: &str, args: Value) -> Result<Value, String> {
         self.request("POST", &format!("/api/control/{op}"), Some(args))
     }
 
-    fn workspaces(&self) -> Result<Vec<Workspace>, String> {
+    pub(super) fn workspaces(&self) -> Result<Vec<Workspace>, String> {
         let listed = self.control("workspace_list", json!({}))?;
         Ok(parse_workspaces(&listed))
     }
@@ -235,7 +235,12 @@ impl App {
         Ok(tree)
     }
 
-    fn request(&self, method: &str, path: &str, body: Option<Value>) -> Result<Value, String> {
+    pub(super) fn request(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<Value, String> {
         let mut socket = std::net::TcpStream::connect(("127.0.0.1", self.port))
             .map_err(|_| NOT_RUNNING.to_string())?;
         // `pane_send` to a workspace that has to wake up can take a while.
@@ -311,7 +316,7 @@ fn answer_of(status: u16, body: &str) -> Result<Value, String> {
 }
 
 /// Percent-encoding of a query value, as the MCP proxy's `urlencode`.
-fn encode(value: &str) -> String {
+pub(super) fn encode(value: &str) -> String {
     value
         .bytes()
         .map(|byte| match byte {
@@ -328,10 +333,10 @@ fn encode(value: &str) -> String {
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq)]
-struct Workspace {
-    id: String,
-    name: String,
-    cwd: String,
+pub(super) struct Workspace {
+    pub(super) id: String,
+    pub(super) name: String,
+    pub(super) cwd: String,
     active: bool,
     open: bool,
     asleep: bool,
@@ -408,7 +413,7 @@ fn comparable(path: &str) -> String {
     }
 }
 
-fn known_workspaces(listed: &[Workspace]) -> String {
+pub(super) fn known_workspaces(listed: &[Workspace]) -> String {
     if listed.is_empty() {
         return "No workspace is open in Teskad.".into();
     }
@@ -419,7 +424,10 @@ fn known_workspaces(listed: &[Workspace]) -> String {
 /// The workspace a person means by `wanted`: its id, its name (case ignored),
 /// or its folder, in that order. Two workspaces with one name are an error
 /// that gives their ids, never a first match.
-fn resolve_workspace<'a>(listed: &'a [Workspace], wanted: &str) -> Result<&'a Workspace, String> {
+pub(super) fn resolve_workspace<'a>(
+    listed: &'a [Workspace],
+    wanted: &str,
+) -> Result<&'a Workspace, String> {
     let wanted = wanted.trim();
     if let Some(ws) = listed.iter().find(|ws| ws.id == wanted) {
         return Ok(ws);
@@ -460,7 +468,10 @@ fn resolve_workspace<'a>(listed: &'a [Workspace], wanted: &str) -> Result<&'a Wo
 }
 
 /// The workspace whose folder holds `folder`: the deepest one when they nest.
-fn workspace_of_folder<'a>(listed: &'a [Workspace], folder: &str) -> Option<&'a Workspace> {
+pub(super) fn workspace_of_folder<'a>(
+    listed: &'a [Workspace],
+    folder: &str,
+) -> Option<&'a Workspace> {
     let here = comparable(folder);
     listed
         .iter()
@@ -525,7 +536,7 @@ fn in_column(tasks: Vec<Value>, column: Option<&str>) -> Vec<Value> {
 // What is printed
 // ---------------------------------------------------------------------------
 
-fn pretty(value: &Value) -> String {
+pub(super) fn pretty(value: &Value) -> String {
     serde_json::to_string_pretty(value).unwrap_or_default()
 }
 

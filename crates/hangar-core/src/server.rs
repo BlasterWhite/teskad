@@ -485,6 +485,166 @@ async fn is_orchestrator(host: &Host, pane_id: &str) -> bool {
 }
 
 // ---------------------------------------------------------------------------
+// Worktrees
+//
+// What `worktree_list` and `worktree_cleanup` (the orchestrator's tools) and
+// `teskad worktrees` (the person's command line) ask. The rule for what is
+// safe to remove is `worktree_sweep::safe_to_clean`, applied there and read
+// again at each removal; these routes only decide who may ask.
+//
+// - Listing and cleaning safe worktrees: the app, a process of the person
+//   (the outside token), or the workspace's orchestrator. Any other pane is
+//   refused.
+// - Removing an unmerged worktree, which loses commits: the outside token
+//   alone, so never a pane's tool. The command line asks the person first.
+//
+// The folders panes run in are the window's to say. When it cannot answer,
+// nothing is listed as safe and nothing is removed: not knowing is not « no
+// pane is open ».
+// ---------------------------------------------------------------------------
+
+/// How long `?wait=1` holds a listing for sizes still being measured.
+const SIZE_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+#[derive(Deserialize)]
+struct WorktreesQuery {
+    cwd: String,
+    /// The command line waits for the sizes; a tool never does.
+    #[serde(default)]
+    wait: bool,
+}
+
+#[derive(Deserialize, Default)]
+struct CleanBody {
+    ids: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+struct RemoveUnmergedBody {
+    id: String,
+    /// The head of the worktree as the person was shown it.
+    head: String,
+}
+
+/// The folders every workspace and every pane of the window is in.
+async fn held_folders(host: &Host) -> Result<Vec<String>, ApiError> {
+    let ask = |op: &'static str, args: Value| async move {
+        crate::control::ask(host, op, args)
+            .await
+            .map_err(control_failed)
+    };
+    let listed = ask("workspace_list", json!({})).await?;
+    let mut held = Vec::new();
+    for ws in listed["workspaces"].as_array().into_iter().flatten() {
+        if let Some(cwd) = ws["cwd"].as_str() {
+            held.push(cwd.to_string());
+        }
+        let Some(id) = ws["id"].as_str() else {
+            continue;
+        };
+        let panes = ask("pane_list", json!({ "workspace": id })).await?;
+        held.extend(
+            panes["panes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|pane| pane["cwd"].as_str().map(str::to_string)),
+        );
+    }
+    Ok(held)
+}
+
+/// The app, a process of the person, or the orchestrator.
+async fn orchestrator_or_person(state: &ApiState, caller: &Caller) -> Result<(), ApiError> {
+    match caller {
+        Caller::App | Caller::Outside => Ok(()),
+        Caller::Pane(me) if is_orchestrator(&state.host, &me.id).await => Ok(()),
+        Caller::Pane(_) => Err(bad(
+            StatusCode::FORBIDDEN,
+            "only the workspace's orchestrator can list or clean its worktrees",
+        )),
+    }
+}
+
+async fn list_worktrees(
+    State(state): State<Arc<ApiState>>,
+    headers: HeaderMap,
+    Query(q): Query<WorktreesQuery>,
+) -> ApiResult {
+    let caller = authorize(&state, &headers)?;
+    orchestrator_or_person(&state, &caller).await?;
+    let held = held_folders(&state.host).await?;
+    let overview = off_runtime(move || {
+        let dir = std::path::Path::new(&q.cwd);
+        if q.wait {
+            crate::worktree_sweep::survey_waiting(dir, &held, SIZE_WAIT)
+        } else {
+            crate::worktree_sweep::survey(dir, &held)
+        }
+    })
+    .await?
+    .map_err(|err| bad(StatusCode::BAD_REQUEST, err))?;
+    let (bytes, pending) = overview.cleanable_size();
+    let mut answer = serde_json::to_value(&overview).unwrap_or_else(|_| json!({}));
+    answer["summary"] = json!({
+        "cleanable": overview.cleanable_count(),
+        "cleanableBytes": bytes,
+        "sizePending": pending,
+    });
+    Ok(Json(answer))
+}
+
+async fn clean_worktrees(
+    State(state): State<Arc<ApiState>>,
+    headers: HeaderMap,
+    Query(q): Query<WorktreesQuery>,
+    Json(body): Json<CleanBody>,
+) -> ApiResult {
+    let caller = authorize(&state, &headers)?;
+    orchestrator_or_person(&state, &caller).await?;
+    let held = held_folders(&state.host).await?;
+    let cleaned = off_runtime(move || {
+        crate::worktree_sweep::clean_safe(std::path::Path::new(&q.cwd), &held, body.ids.as_deref())
+    })
+    .await?
+    .map_err(|err| bad(StatusCode::BAD_REQUEST, err))?;
+    Ok(Json(
+        serde_json::to_value(&cleaned).unwrap_or_else(|_| json!({})),
+    ))
+}
+
+async fn remove_unmerged_worktree(
+    State(state): State<Arc<ApiState>>,
+    headers: HeaderMap,
+    Query(q): Query<WorktreesQuery>,
+    Json(body): Json<RemoveUnmergedBody>,
+) -> ApiResult {
+    match authorize(&state, &headers)? {
+        Caller::Outside => {}
+        _ => {
+            return Err(bad(
+                StatusCode::FORBIDDEN,
+                "an unmerged worktree is removed by the person, from the command line: `teskad worktrees clean --include-unmerged`",
+            ))
+        }
+    }
+    let held = held_folders(&state.host).await?;
+    let removed = off_runtime(move || {
+        crate::worktree_sweep::remove_unmerged(
+            std::path::Path::new(&q.cwd),
+            &held,
+            &body.id,
+            &body.head,
+        )
+    })
+    .await?
+    .map_err(|err| bad(StatusCode::BAD_REQUEST, err))?;
+    Ok(Json(
+        serde_json::to_value(&removed).unwrap_or_else(|_| json!({})),
+    ))
+}
+
+// ---------------------------------------------------------------------------
 // Memory
 //
 // The board is one file per workspace; the memory is one file for the whole
@@ -1071,6 +1231,12 @@ fn router(state: Arc<ApiState>, kit_tabs: KitTabRoute) -> Router {
         .route("/api/bridge/{pane}/ask/{id}", get(bridge_ask))
         .route("/api/control/{op}", post(control))
         .route("/api/phone/share", post(phone_share))
+        .route("/api/worktrees", get(list_worktrees))
+        .route("/api/worktrees/clean", post(clean_worktrees))
+        .route(
+            "/api/worktrees/remove-unmerged",
+            post(remove_unmerged_worktree),
+        )
         .with_state(state)
         .merge(kit_tab_router(kit_tabs))
 }
@@ -1741,5 +1907,248 @@ mod tests {
             });
         })
         .await;
+    }
+
+    // -----------------------------------------------------------------------
+    // Worktrees
+    // -----------------------------------------------------------------------
+
+    use crate::worktree_sweep::tests as fixture;
+
+    /// A window that says who is the orchestrator (`p-gus`) and which panes
+    /// run in `panes_in`.
+    fn window(
+        api: &Api,
+        repo: &std::path::Path,
+        panes_in: Vec<String>,
+    ) -> tokio::task::JoinHandle<()> {
+        let mut events = api.host.subscribe();
+        let repo = repo.to_string_lossy().into_owned();
+        tokio::spawn(async move {
+            loop {
+                match events.recv().await {
+                    Ok(crate::host::Event::ControlInternal(request)) => {
+                        let role = if request.args["paneId"] == "p-gus" {
+                            "orchestrator"
+                        } else {
+                            "worker"
+                        };
+                        let answer = json!({ "role": role, "system": "rules", "context": "" });
+                        crate::control::control_reply(request.id, true, Some(answer), None);
+                    }
+                    Ok(crate::host::Event::ControlRequest(request)) => {
+                        let panes = &panes_in;
+                        let answer = match request.op.as_str() {
+                            "workspace_list" => {
+                                json!({ "workspaces": [{ "id": "w1", "cwd": repo }] })
+                            }
+                            _ => json!({
+                                "panes": panes.iter().map(|cwd| json!({ "cwd": cwd })).collect::<Vec<_>>()
+                            }),
+                        };
+                        crate::control::control_reply(request.id, true, Some(answer), None);
+                    }
+                    _ => {}
+                }
+            }
+        })
+    }
+
+    async fn worktrees_call(
+        api: &Api,
+        method: &str,
+        path: &str,
+        token: &str,
+        repo: &std::path::Path,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
+        let sep = if path.contains('?') { '&' } else { '?' };
+        let uri = format!(
+            "{path}{sep}cwd={}",
+            crate::mcp::urlencode(&repo.to_string_lossy())
+        );
+        let request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("content-type", "application/json")
+            .header("authorization", format!("Bearer {token}"))
+            .body(body.map_or_else(Body::empty, |body| Body::from(body.to_string())))
+            .unwrap();
+        send(api.router.clone(), request).await
+    }
+
+    #[tokio::test]
+    async fn only_the_orchestrator_among_the_panes_lists_and_cleans_worktrees() {
+        let Some(main) = fixture::repo("route-who") else {
+            return;
+        };
+        let wt = fixture::worktree(&main, "done", true);
+        fixture::deliver(&main, "done");
+        let api = api();
+        let worker = api.panes.issue("p-sam", Some("Sam"));
+        let window = window(&api, &main, Vec::new());
+
+        let (status, _) = worktrees_call(&api, "GET", "/api/worktrees", &worker, &main, None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (status, _) = worktrees_call(
+            &api,
+            "POST",
+            "/api/worktrees/clean",
+            &worker,
+            &main,
+            Some(json!({})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(wt.exists(), "a worker's call removed nothing");
+
+        let (status, body) =
+            worktrees_call(&api, "GET", "/api/worktrees", &api.gus, &main, None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["merged"][0]["safe"], true);
+        assert_eq!(body["summary"]["cleanable"], 1);
+
+        let (status, body) = worktrees_call(
+            &api,
+            "POST",
+            "/api/worktrees/clean",
+            &api.gus,
+            &main,
+            Some(json!({})),
+        )
+        .await;
+        window.abort();
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["removed"][0]["branch"], "done");
+        assert!(!wt.exists());
+    }
+
+    /// The query the command line sends: a bool serde reads, never `1`.
+    #[tokio::test]
+    async fn the_listing_answers_the_query_the_command_line_sends() {
+        let Some(main) = fixture::repo("route-wait") else {
+            return;
+        };
+        let _wt = fixture::worktree(&main, "done", true);
+        fixture::deliver(&main, "done");
+        let api = api();
+        let window = window(&api, &main, Vec::new());
+        for query in [
+            "/api/worktrees?wait=true",
+            "/api/worktrees?wait=false",
+            "/api/worktrees",
+        ] {
+            let (status, body) = worktrees_call(&api, "GET", query, OUTSIDE, &main, None).await;
+            assert_eq!(status, StatusCode::OK, "{query}: {body}");
+            assert_eq!(body["merged"][0]["branch"], "done", "{query}");
+        }
+        // Waiting for the sizes, they are known.
+        let (_, body) = worktrees_call(
+            &api,
+            "GET",
+            "/api/worktrees?wait=true",
+            OUTSIDE,
+            &main,
+            None,
+        )
+        .await;
+        window.abort();
+        assert!(body["merged"][0]["sizeBytes"].is_u64(), "{body}");
+    }
+
+    #[tokio::test]
+    async fn the_orchestrator_cannot_clean_what_has_a_pane_or_is_unmerged() {
+        let Some(main) = fixture::repo("route-refuse") else {
+            return;
+        };
+        let held = fixture::worktree(&main, "held", true);
+        fixture::deliver(&main, "held");
+        let wip = fixture::worktree(&main, "wip", true);
+        let api = api();
+        let pane = vec![held.to_string_lossy().into_owned()];
+        let window = window(&api, &main, pane);
+
+        let (status, body) = worktrees_call(
+            &api,
+            "POST",
+            "/api/worktrees/clean",
+            &api.gus,
+            &main,
+            Some(json!({ "ids": ["held", "wip"] })),
+        )
+        .await;
+        window.abort();
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(body["removed"].as_array().unwrap().is_empty());
+        let refused = body["refused"].as_array().unwrap();
+        assert_eq!(refused.len(), 2, "{body}");
+        assert!(refused.iter().all(|entry| entry["reason"]
+            .as_str()
+            .unwrap()
+            .ends_with("ask the person")));
+        assert!(held.exists() && wip.exists());
+    }
+
+    #[tokio::test]
+    async fn without_the_window_s_word_on_the_panes_nothing_is_removed() {
+        let Some(main) = fixture::repo("route-blind") else {
+            return;
+        };
+        let wt = fixture::worktree(&main, "done", true);
+        fixture::deliver(&main, "done");
+        // Nobody listens for the window's questions: where the panes are is
+        // unknown, and unknown is not « no pane is open ».
+        let api = api();
+        let (status, body) = worktrees_call(
+            &api,
+            "POST",
+            "/api/worktrees/clean",
+            OUTSIDE,
+            &main,
+            Some(json!({})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+        assert!(wt.exists());
+    }
+
+    #[tokio::test]
+    async fn an_unmerged_worktree_is_removed_by_the_person_s_token_alone() {
+        let Some(main) = fixture::repo("route-lost") else {
+            return;
+        };
+        let wip = fixture::worktree(&main, "wip", true);
+        let head = crate::worktree_sweep::survey(&main, &[]).unwrap().unmerged[0]
+            .head
+            .clone()
+            .unwrap();
+        let api = api();
+        let window = window(&api, &main, Vec::new());
+        let body = json!({ "id": "wip", "head": head });
+        for token in [api.gus.as_str(), APP] {
+            let (status, _) = worktrees_call(
+                &api,
+                "POST",
+                "/api/worktrees/remove-unmerged",
+                token,
+                &main,
+                Some(body.clone()),
+            )
+            .await;
+            assert_eq!(status, StatusCode::FORBIDDEN);
+            assert!(wip.exists());
+        }
+        let (status, answer) = worktrees_call(
+            &api,
+            "POST",
+            "/api/worktrees/remove-unmerged",
+            OUTSIDE,
+            &main,
+            Some(body),
+        )
+        .await;
+        window.abort();
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert!(!wip.exists());
     }
 }
